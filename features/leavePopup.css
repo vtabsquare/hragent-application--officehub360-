@@ -1,0 +1,67 @@
+/* Switcher on top of the existing leave, comp off and permission forms. */
+body.top-nav .modal-overlay.l1-leave-popup { z-index: 1400; }
+body.top-nav .l1-leave-popup .modal {
+  max-width: 700px;
+  max-height: 94vh;
+  overflow: hidden !important;
+  border-radius: 24px;
+  background: var(--p-surface);
+  box-shadow: var(--p-pop);
+}
+body.top-nav .l1-leave-popup .modal-header { padding: 16px 24px 8px; }
+body.top-nav .l1-leave-popup .modal-header h2 { color: var(--p-ink); font-weight: 800; }
+body.top-nav .l1-leave-popup #modal-form { display: flex; flex-direction: column; min-height: 0; }
+body.top-nav .l1-leave-popup .modal-body { padding: 10px 24px; max-height: calc(94vh - 180px); gap: 10px; }
+body.top-nav .l1-leave-popup .modal-footer { padding: 10px 24px 14px; border-top: 1px solid var(--p-line); }
+
+/* A real 3-column layout, so there are fewer rows to scroll through. */
+body.top-nav .l1-leave-popup .leave-form .form-grid.two-col { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; }
+body.top-nav .l1-leave-popup .permission-request-form .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; }
+
+/* Tighter spacing throughout, so the form itself takes less height. */
+body.top-nav .l1-leave-popup .leave-form,
+body.top-nav .l1-leave-popup .modal-form { gap: 8px; }
+body.top-nav .l1-leave-popup .form-section { padding: 10px 14px; border-radius: 16px; }
+body.top-nav .l1-leave-popup .form-section-header { margin-bottom: 6px; }
+body.top-nav .l1-leave-popup .form-section-header h3 { font-size: 1.05rem; margin-top: 0; }
+body.top-nav .l1-leave-popup .form-section-copy { font-size: .78rem; }
+body.top-nav .l1-leave-popup .form-field { gap: 3px; }
+body.top-nav .l1-leave-popup .form-label { font-size: .8rem; }
+body.top-nav .l1-leave-popup .input-control,
+body.top-nav .l1-leave-popup .with-icon .input-wrapper { padding-top: 6px; padding-bottom: 6px; }
+body.top-nav .l1-leave-popup textarea.input-control { height: 40px; min-height: 40px; }
+body.top-nav .l1-leave-popup .helper-text { margin: 2px 0 0; font-size: .72rem; }
+body.top-nav .l1-leave-popup .leave-balance-card { padding: 8px 12px; gap: 4px; }
+body.top-nav .l1-leave-popup .balance-header { margin-bottom: 0; }
+body.top-nav .l1-leave-popup .balance-header h4 { margin-top: 0; font-size: 1rem; }
+body.top-nav .l1-leave-popup .leave-balance-grid { gap: 6px; }
+body.top-nav .l1-leave-popup .balance-stat { padding: 6px 8px; border-radius: 12px; }
+body.top-nav .l1-leave-popup .balance-value { font-size: 1.05rem; }
+body.top-nav .l1-leave-popup .balance-label { margin-bottom: 1px; font-size: .68rem; }
+body.top-nav .l1-leave-popup .leave-preview-msg { padding-top: 4px; min-height: 0; }
+
+.l1-tabs { padding: 0 24px; }
+.l1-tabs [role="tablist"] { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; padding: 5px; border-radius: 15px; background: var(--p-tint); }
+.l1-tabs button { border: 0; cursor: pointer; padding: 10px 8px; border-radius: 11px; background: transparent; color: var(--p-sub); font: 700 13px Inter, system-ui, sans-serif; }
+.l1-tabs button i { margin-right: 6px; }
+.l1-tabs button:hover { color: var(--p-accent); }
+.l1-tabs button[aria-selected="true"] { color: #fff; background: var(--p-grad); }
+.l1-tabs button.loading { opacity: .55; cursor: progress; }
+.l1-tabs a { display: block; margin-top: 9px; text-align: right; font-size: 12px; font-weight: 700; color: var(--p-accent); text-decoration: none; }
+
+/* the floating assistant buttons must not sit on top of Save */
+body.top-nav:has(.l1-leave-popup) .ai-fab,
+body.top-nav:has(.l1-leave-popup) .sv-dock { display: none !important; }
+
+@media (max-width: 600px) {
+  body.top-nav .l1-leave-popup .modal-body { padding: 10px 12px; overflow-x: hidden; }
+  body.top-nav .l1-leave-popup .form-section { padding: 14px; border-radius: 18px; }
+  body.top-nav .l1-leave-popup .form-section-header { flex-direction: column; align-items: flex-start; gap: 4px; }
+  body.top-nav .l1-leave-popup .form-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  body.top-nav .l1-leave-popup .form-field,
+  body.top-nav .l1-leave-popup .input-wrapper { min-width: 0; max-width: 100%; }
+  body.top-nav .l1-leave-popup .input-control { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .l1-tabs { padding: 0 12px; }
+  .l1-tabs button { font-size: 11.5px; }
+  .l1-tabs button i { display: none; }
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=OfficeHub360 HR Agent - Socket.IO server
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/www/hr-agent-officetool/app/socket-server
+EnvironmentFile=/var/www/hr-agent-officetool/shared/socket.env
+Environment=NODE_ENV=production PORT=4201
+ExecStart=/usr/bin/node single_server.js
+Restart=always
+RestartSec=5
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target

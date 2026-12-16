@@ -1,0 +1,32 @@
+/* L1 only: assistant bubble and menu shortcuts. The bar itself is in topNav.css. */
+/* ---- assistant corner ---- */
+body.l1-shell .sv-dock { right: 98px; bottom: 30px; }
+body.l1-shell .ai-fab { background: linear-gradient(135deg, #6366f1, #7c3aed); }
+.l1-bubble {
+  position: fixed;
+  right: 24px;
+  bottom: 100px;
+  z-index: 900;
+  width: min(340px, calc(100vw - 32px));
+  padding: 16px 16px 14px;
+  border-radius: 18px;
+  background: var(--l1-bar);
+  border: 1px solid var(--l1-line);
+  box-shadow: 0 26px 50px -22px rgba(49, 46, 129, .45);
+  color: var(--l1-ink);
+}
+.l1-bubble[hidden] { display: none; }
+body:has(#ai-panel.open) .l1-bubble { display: none; }
+.l1-bubble::after { content: ''; position: absolute; right: 22px; bottom: -7px; width: 14px; height: 14px; background: inherit; transform: rotate(45deg); }
+.l1-bubble header { display: flex; align-items: center; gap: 9px; font-size: 12.5px; }
+.l1-bubble-logo { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; color: #fff; font-size: 12px; background: linear-gradient(135deg, #6366f1, #8b5cf6); }
+.l1-bubble-close { margin-left: auto; border: 0; background: transparent; color: var(--l1-sub); cursor: pointer; font-size: 15px; padding: 2px 4px; }
+.l1-bubble h4 { margin: 10px 0 5px; font-size: 16px; color: var(--l1-ink); }
+.l1-bubble p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--l1-sub); }
+.l1-bubble-chips { display: flex; gap: 7px; margin-top: 12px; flex-wrap: wrap; }
+.l1-bubble-chips button { border: 0; cursor: pointer; border-radius: 20px; padding: 7px 12px; font: 600 11.5px Inter, system-ui, sans-serif; background: var(--l1-pill); color: var(--l1-ink); }
+.l1-bubble-chips button:hover { color: var(--l1-accent); }
+
+/* Attendance links straight to the page; Leave opens a popup */
+body.l1-shell #sidebar .nav-group.l1-popup > .nav-submenu { display: none !important; }
+body.l1-shell #sidebar .nav-group.l1-popup > .nav-toggle > .fa-chevron-down { display: none !important; }

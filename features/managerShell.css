@@ -1,0 +1,32 @@
+/* Manager / admin / team lead: bubble colours (.l1-bubble rules live in
+   l1Shell.css) and the extras of their top bar. */
+body.mgr-shell {
+  --l1-bar: rgba(255, 255, 255, .96);
+  --l1-ink: #111633;
+  --l1-sub: #5b6285;
+  --l1-line: rgba(99, 102, 241, .14);
+  --l1-pill: #eef0ff;
+  --l1-accent: #3b2fd6;
+}
+body.mgr-shell.dark-theme, body.mgr-shell[data-theme="dark"] {
+  --l1-bar: rgba(15, 23, 42, .96);
+  --l1-ink: #f1f5f9;
+  --l1-sub: #a5b0c8;
+  --l1-line: rgba(148, 163, 184, .18);
+  --l1-pill: rgba(99, 102, 241, .22);
+  --l1-accent: #a5b4fc;
+}
+@media (max-width: 600px) {
+  body.mgr-shell .l1-bubble { display: none; }
+}
+
+body.mgr-shell #header .tn-inbox { text-decoration: none; }
+/* one more menu entry than the L1 bar, so tighten up on smaller screens */
+@media (min-width: 861px) and (max-width: 1700px) {
+  body.mgr-shell #app-container .sidebar { gap: 12px; }
+  body.mgr-shell #sidebar .sidebar-nav { gap: 2px !important; }
+  body.mgr-shell #sidebar .sidebar-nav > li > .nav-link { padding: 0 9px !important; }
+  body.mgr-shell #sidebar .sidebar-nav > li > .nav-link > .nav-toggle-label > i,
+  body.mgr-shell #sidebar .sidebar-nav > li > .nav-link:not(.nav-toggle) > i { display: none !important; }
+  body.mgr-shell #header #user-profile > span { display: none; }
+}

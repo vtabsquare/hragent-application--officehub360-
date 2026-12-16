@@ -1,0 +1,18 @@
+[Unit]
+Description=OfficeHub360 HR Agent - agents service (gunicorn)
+After=network.target hr-agent-backend.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/www/hr-agent-officetool/app
+EnvironmentFile=/var/www/hr-agent-officetool/shared/agents.env
+Environment=AGENTS_PORT=5201 PYTHONUNBUFFERED=1
+# Exactly ONE worker: the agent engine runs inside it.
+ExecStart=/var/www/hr-agent-officetool/venv-agents/bin/gunicorn agents.wsgi:app --bind 127.0.0.1:5201 --workers 1 --threads 8 --timeout 60 --access-logfile - --error-logfile -
+Restart=always
+RestartSec=5
+MemoryMax=250M
+
+[Install]
+WantedBy=multi-user.target

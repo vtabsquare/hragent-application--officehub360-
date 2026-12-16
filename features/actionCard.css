@@ -1,0 +1,36 @@
+/* actionCard.css - a change by an agent: old value, new value, Confirm (actionCard.js) */
+.ac-dialog { width: min(620px, calc(100vw - 32px)); max-height: min(86vh, 900px); overflow: auto; }
+.ac-card header { display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; }
+.ac-card h3 { margin: 0; font-size: 1.1rem; color: var(--text-primary); }
+.ac-card header small, .ac-small { color: var(--text-secondary); font-size: 13px; }
+.ac-small { margin: 8px 0 0; }
+.ac-card ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ac-line { padding: 12px 14px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--surface-alt); min-width: 0; }
+.ac-head { display: flex; align-items: center; gap: 10px; color: var(--text-primary); }
+.ac-head b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ac-state { font-size: 12.5px; font-weight: 600; white-space: nowrap; color: var(--text-secondary); }
+.ac-done .ac-state { color: var(--success-dark); } .ac-failed .ac-state, .ac-refused .ac-state { color: var(--danger-dark); }
+[data-theme='dark'] .ac-done .ac-state { color: var(--success-light); }
+[data-theme='dark'] :is(.ac-failed, .ac-refused) .ac-state { color: var(--danger-light); }
+.ac-line dl { margin: 8px 0 0; display: grid; gap: 6px; }
+.ac-change { display: grid; grid-template-columns: minmax(90px, 130px) minmax(0, 1fr); gap: 10px; font-size: 14px; }
+.ac-change dt { color: var(--text-secondary); }
+.ac-change dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-primary); overflow-wrap: anywhere; }
+.ac-change del { color: var(--text-secondary); }
+.ac-change ins { text-decoration: none; font-weight: 600; }
+.ac-change .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ac-change i { font-size: 11px; color: var(--text-secondary); }
+.ac-error { margin: 8px 0 0; font-size: 13.5px; color: var(--danger-dark); }
+[data-theme='dark'] .ac-error { color: var(--danger-light); }
+.ac-error[hidden] { display: none; }
+.ac-remove { width: 30px; height: 30px; flex: none; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.ac-remove:hover { background: var(--surface-hover); color: var(--text-primary); }
+.ac-item { position: relative; margin: 0 0 14px; padding: 12px 14px 2px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); min-width: 0; }
+.ac-item legend { padding: 0 6px; font-weight: 600; font-size: 14px; color: var(--text-primary); }
+.ac-item > .ac-remove { position: absolute; top: -6px; right: 6px; background: var(--surface-color); }
+.ac-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0 14px; }
+.ac-link { border: 0; background: none; padding: 0 0 12px; font: inherit; font-size: 13.5px; text-decoration: underline; color: var(--primary-color); cursor: pointer; }
+[data-theme='dark'] .ac-link { color: var(--primary-light); }
+.ac-dialog input { color-scheme: light; } [data-theme='dark'] .ac-dialog input { color-scheme: dark; }
+.ac-card :is(button):focus-visible, .ac-dialog :is(button):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+@media (max-width: 480px) { .ac-change { grid-template-columns: 1fr; gap: 2px; } }

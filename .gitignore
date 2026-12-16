@@ -1,0 +1,79 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# secrets and tokens
+*.env
+.env
+id.env
+/backend/id.env
+/backend/*.env
+/backend/*.json
+/backend/storage/*.json
+/backend/Googlemeet token.json
+/backend/storage/*
+/.env.local
+/.env.*.local
+
+# Python caches and token database
+*.pyc
+__pycache__/
+backend/__pycache__/
+backend/google_tokens.db
+backend/_data/*.json
+
+# VTAB Agents secrets
+agents/.env
+agents/.env.local
+
+# VTAB Agents local memory (06 plan)
+agents/data/
+
+# Environment files (all of them, anywhere)
+.env.*
+!.env.example
+!**/.env.example
+
+# Runtime data (kept on the server, never in git)
+*.db
+*.sqlite3
+backend/uploads/
+backend/storage/
+backend/_data/
+backend/logs/
+agents/backups/
+.pytest_cache/
+
+# One-off local scripts, scratch and exports
+snippet*.txt
+task_timer_fix.patch
+check_data*.py
+backend/*_backup.py
+backend/*_temp.py
+backend/Akaash pull test.py
+backend/wipe_employee_data.py
+backend/Deleted_employees.csv
+delete_emp015_data.py
+*.backup
+.claude/

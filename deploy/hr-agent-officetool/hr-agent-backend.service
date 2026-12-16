@@ -1,0 +1,18 @@
+[Unit]
+Description=OfficeHub360 HR Agent - Flask backend (gunicorn)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/www/hr-agent-officetool/app/backend
+EnvironmentFile=/var/www/hr-agent-officetool/shared/backend.env
+Environment=PORT=5200 FLASK_ENV=production FLASK_DEBUG=false PYTHONUNBUFFERED=1
+# ONE worker: APScheduler jobs run in-process and must not be duplicated.
+ExecStart=/var/www/hr-agent-officetool/venv-backend/bin/gunicorn unified_server:app --bind 127.0.0.1:5200 --workers 1 --threads 6 --timeout 120 --access-logfile - --error-logfile -
+Restart=always
+RestartSec=5
+MemoryMax=450M
+
+[Install]
+WantedBy=multi-user.target

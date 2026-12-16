@@ -1,0 +1,22 @@
+/* Reply cards of the L1 assistant inside the existing chat window. */
+.l1-as .l1-as-text { margin: 0; }
+.l1-as .ai-message-text { min-width: 0; }
+.l1-as-rows { list-style: none; margin: 10px 0 0 !important; padding: 0 !important; }
+.l1-as-rows li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 !important; padding: 7px 0; border-top: 1px solid var(--border-color, #e5e7eb); font-size: 13px; }
+.l1-as-rows li span { min-width: 4.5em; overflow-wrap: anywhere; }
+.l1-as-rows li small { display: block; font-size: 11px; opacity: .65; }
+.l1-as-rows li b { min-width: 0; overflow-wrap: anywhere; text-align: right; font-weight: 700; }
+.l1-as-note { margin: 8px 0 0; font-size: 12.5px; opacity: .8; }
+.l1-as-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 11px; }
+.l1-as-actions button { border: 0; cursor: pointer; border-radius: 18px; padding: 7px 12px; font: 600 12px Inter, system-ui, sans-serif; color: #4338ca; background: rgba(99, 102, 241, .13); }
+.l1-as-actions button:disabled { opacity: .45; cursor: default; pointer-events: none; }
+.l1-as-actions button:hover { color: #fff; background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+.dark-theme .l1-as-actions button { color: #c7d2fe; background: rgba(129, 140, 248, .2); }
+.l1-as .ai-message-avatar { font-size: 14px; }
+
+.l1-as-input { display: flex; align-items: flex-end; gap: 8px; margin: 11px 0 0; }
+.l1-as-input textarea, .l1-as-input input { flex: 1; min-width: 0; box-sizing: border-box; resize: none; border: 1px solid #d7dbe6; border-radius: 12px; padding: 8px 10px; font: 400 13px/1.45 Inter, system-ui, sans-serif; color: inherit; background: transparent; color-scheme: light; }
+.dark-theme .l1-as-input textarea, .dark-theme .l1-as-input input { color-scheme: dark; border-color: rgba(148, 163, 184, .35); }
+.l1-as-input textarea:focus, .l1-as-input input:focus { outline: 2px solid #6366f1; outline-offset: 1px; }
+.l1-as-input button { flex: none; border: 0; cursor: pointer; border-radius: 18px; padding: 8px 14px; font: 600 12px Inter, system-ui, sans-serif; color: #fff; background: #4f46e5; }
+.l1-as-input :disabled { opacity: .5; cursor: default; }

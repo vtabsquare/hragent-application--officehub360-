@@ -1,0 +1,53 @@
+/* agentPrompt.css - the prompt box and the scenario builder (agentPrompt.js, scenarioBuilder.js) */
+.pb-form label { display: block; margin-bottom: 8px; font-size: 1.05rem; font-weight: 700; color: var(--text-primary); }
+.pb-line { display: flex; gap: 10px; }
+.pb-line .input-control { flex: 1; min-width: 0; height: 46px; margin: 0; font-size: 15px; }
+.pb-line .btn { flex: none; }
+.pb-note { margin: 8px 0 0; font-size: 13px; color: var(--text-secondary); }
+.pb-chips { display: grid; gap: 8px; margin-top: 12px; }
+.pb-chips > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pb-chips small { color: var(--text-secondary); font-size: 12.5px; }
+.pb-chip { max-width: 100%; padding: 6px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-full); background: transparent; color: var(--text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.pb-chip:hover, .pb-option:hover { background: var(--surface-hover); border-color: var(--primary-color); }
+.pb-answer { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border-color); color: var(--text-primary); }
+.pb-answer[hidden] { display: none; }
+.pb-answer > p { margin: 0 0 12px; max-width: 75ch; }
+.pb-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.pb-head h4 { margin: 0; font-size: 1rem; color: var(--text-primary); overflow-wrap: anywhere; }
+.pb-head small { color: var(--text-secondary); font-size: 12.5px; }
+.pb-x { width: 32px; height: 32px; flex: none; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.pb-x:hover { background: var(--surface-hover); }
+.pb-scroll { max-height: 420px; overflow: auto; border: 1px solid var(--border-color); border-radius: var(--radius-sm); }
+.pb-scroll td { max-width: 320px; overflow-wrap: anywhere; }
+.pb-scroll .n { text-align: right; font-variant-numeric: tabular-nums; }
+.pb-none { color: var(--text-secondary); }
+.pb-empty { padding: 20px; margin: 0; text-align: center; color: var(--text-secondary); border: 1px dashed var(--border-color); border-radius: var(--radius-sm); }
+.pb-how { margin-top: 10px; font-size: 13.5px; color: var(--text-secondary); }
+.pb-how summary { cursor: pointer; font-weight: 600; color: var(--text-primary); }
+.pb-how p { margin: 8px 0 0; }
+.pb-how pre { margin: 8px 0 0; padding: 12px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; background: var(--surface-alt); color: var(--text-primary); border-radius: var(--radius-sm); }
+.pb-options { display: flex; flex-wrap: wrap; gap: 10px; }
+.pb-option { display: grid; gap: 2px; padding: 10px 14px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--surface-color); color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
+.pb-option b { font-weight: 600; font-size: 14px; }
+.pb-option small { color: var(--text-secondary); }
+.pb-wait { color: var(--text-secondary); }
+
+.sb-dialog { width: min(760px, calc(100vw - 32px)); max-height: min(90vh, 980px); overflow: auto; }
+.sb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+.sb-grid .wide { grid-column: 1 / -1; }
+.sb-dialog textarea { width: 100%; resize: vertical; }
+.sb-grid .sb-sql { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+.sb-checks { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; padding: 0; border: 0; }
+.sb-checks legend { margin-bottom: 6px; padding: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.sb-checks label { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-full); font-size: 13px; cursor: pointer; color: var(--text-primary); }
+.sb-checks label:has(input:checked) { border-color: var(--primary-color); background: var(--primary-glass); }
+.sb-pair { display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
+.sb-pair .input-control { flex: 1; min-width: 0; }
+.sb-preview { margin: 4px 0 16px; padding: 14px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--surface-alt); color: var(--text-primary); }
+.sb-preview h3 { margin: 0 0 4px; font-size: 1rem; color: var(--text-primary); }
+.sb-popup { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--border-color); border-left: 4px solid #b45309; border-radius: var(--radius-sm); background: var(--surface-color); }
+.sb-popup.critical { border-left-color: var(--danger-dark); } .sb-popup.info { border-left-color: var(--info-dark); }
+.sb-popup p { margin: 4px 0 8px; }
+.sb-popup span { display: inline-block; margin-right: 6px; padding: 4px 10px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); font-size: 12.5px; }
+.pb-form :is(button, input):focus-visible, :is(.pb-chip, .pb-option, .pb-x, .pb-scroll, .pb-how summary):focus-visible, .sb-dialog :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+@media (max-width: 600px) { .sb-grid { grid-template-columns: minmax(0, 1fr); } .pb-line { flex-direction: column; } .pb-line .input-control { flex: none; } }

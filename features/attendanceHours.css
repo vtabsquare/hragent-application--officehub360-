@@ -1,0 +1,63 @@
+/* Hours shown on each date of My Attendance, and a smaller, tidier calendar. */
+body.l1-shell .my-attendance-grid { max-width: 920px; margin: 0 auto; }
+body.l1-shell .my-attendance-grid .calendar-header { padding: 5px 4px; font-size: 11px; }
+body.l1-shell .my-attendance-grid .calendar-day { position: relative; min-height: 74px; min-width: 0; padding: 4px 5px; }
+body.l1-shell .my-attendance-grid .day-header { font-size: 11px; margin-bottom: 1px; }
+
+/* P / A / HL / CL / SL / CO / DO move to a small badge in the top-right corner,
+   out of the way of the hours below. */
+body.l1-shell .my-attendance-grid .day-content { display: contents; }
+body.l1-shell .my-attendance-grid .status-cell {
+  position: absolute; top: 3px; right: 3px; left: auto; bottom: auto;
+  width: auto; height: auto; min-width: 0; min-height: 0;
+  flex-direction: row; align-items: center; gap: 2px;
+  padding: 1px 5px; border-radius: 7px;
+  font-size: 10px; line-height: 1.2;
+  background: rgba(255, 255, 255, .6);
+  z-index: 2;
+}
+body.l1-shell .my-attendance-grid .status-cell .leave-code { flex-direction: row; gap: 3px; }
+body.l1-shell .my-attendance-grid .status-cell .leave-code-symbol { font-size: 10px; }
+body.l1-shell .my-attendance-grid .status-cell .leave-lop-text,
+body.l1-shell .my-attendance-grid .status-cell .status-hl-half { font-size: 8px; margin: 0; }
+body.l1-shell .my-attendance-grid .status-cell .status-icons { position: static; margin-left: 2px; padding: 0; background: transparent; }
+body.l1-shell .my-attendance-grid .status-cell .status-icons [class*="-icon"] { font-size: 7px; }
+body.dark-theme.l1-shell .my-attendance-grid .status-cell { background: rgba(15, 23, 42, .55); }
+
+/* Subtle colour per day, matching the badge's own colours. */
+body.l1-shell .my-attendance-grid .calendar-day:has(.status-p) { background: rgba(34, 197, 94, .08); }
+body.l1-shell .my-attendance-grid .calendar-day:has(.status-a) { background: rgba(239, 68, 68, .09); }
+body.l1-shell .my-attendance-grid .calendar-day:has(.status-hl) { background: rgba(234, 179, 8, .1); }
+body.l1-shell .my-attendance-grid .calendar-day:has(.status-cl),
+body.l1-shell .my-attendance-grid .calendar-day:has(.status-sl),
+body.l1-shell .my-attendance-grid .calendar-day:has(.status-co),
+body.l1-shell .my-attendance-grid .calendar-day:has(.leave-code-symbol) { background: rgba(56, 189, 248, .09); }
+body.l1-shell .my-attendance-grid .calendar-day:has(.status-do) { background: rgba(148, 163, 184, .08); }
+body.l1-shell .my-attendance-grid .calendar-day:has(.status-inl) { background: rgba(249, 115, 22, .08); }
+body.dark-theme.l1-shell .my-attendance-grid .calendar-day:has(.status-p) { background: rgba(34, 197, 94, .14); }
+body.dark-theme.l1-shell .my-attendance-grid .calendar-day:has(.status-a) { background: rgba(239, 68, 68, .16); }
+body.dark-theme.l1-shell .my-attendance-grid .calendar-day:has(.status-hl) { background: rgba(234, 179, 8, .16); }
+body.dark-theme.l1-shell .my-attendance-grid .calendar-day:has(.status-cl),
+body.dark-theme.l1-shell .my-attendance-grid .calendar-day:has(.status-sl),
+body.dark-theme.l1-shell .my-attendance-grid .calendar-day:has(.status-co),
+body.dark-theme.l1-shell .my-attendance-grid .calendar-day:has(.leave-code-symbol) { background: rgba(56, 189, 248, .16); }
+body.dark-theme.l1-shell .my-attendance-grid .calendar-day:has(.status-do) { background: rgba(148, 163, 184, .14); }
+body.dark-theme.l1-shell .my-attendance-grid .calendar-day:has(.status-inl) { background: rgba(249, 115, 22, .14); }
+
+.l1-cal-times { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; }
+.l1-cal-times span, .l1-cal-key span { display: flex; align-items: center; gap: 6px; font-weight: 700; white-space: nowrap; }
+.l1-cal-times span { justify-content: center; padding: 2px 5px; border-radius: 7px; font-size: 10.5px; }
+.l1-cal-in { color: #4338ca; }
+.l1-cal-task { color: #047857; }
+.l1-cal-times .l1-cal-in { background: rgba(79, 70, 229, .1); }
+.l1-cal-times .l1-cal-task { background: rgba(16, 185, 129, .13); }
+body.dark-theme .l1-cal-in { color: #b4bcff; }
+body.dark-theme .l1-cal-task { color: #6ee7b7; }
+.l1-cal-key { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 16px; margin-bottom: 10px; font-size: 12px; }
+
+@media (max-width: 700px) {
+  .l1-cal-times span { font-size: 8.5px; padding: 1px 3px; gap: 0; }
+  .l1-cal-times i { display: none; }
+  body.l1-shell .my-attendance-grid .calendar-day { padding: 3px 2px; min-height: 64px; }
+  body.l1-shell .my-attendance-grid .status-cell { font-size: 8.5px; padding: 0 3px; }
+}
