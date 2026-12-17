@@ -5,6 +5,7 @@ import { state as appState } from "../state.js";
 import { apiBase } from "../config.js";
 import { getUserAccessContext } from "../utils/accessControl.js";
 import { listAllEmployees, isActiveEmployee } from "../features/employeeApi.js";
+import { isEnabled } from "../features/featureFlags.js";
 
 // // ROLE CHECKER
 // function getUserRole() {
@@ -1138,7 +1139,7 @@ function projectFormHTML(p = {}) {
           </div>
         </div>
 
-        <div class="form-field with-icon">
+        <div class="form-field with-icon" ${isEnabled("CLIENTS_SECTION") ? "" : 'style="display:none" data-hidden-by-flag="CLIENTS_SECTION"'}>
           <label class="form-label" for="pj-client">Client</label>
           <div class="input-wrapper">
             <i class="fa-solid fa-building"></i>
@@ -1231,6 +1232,16 @@ export function showProjectModal(p) {
   (async () => {
     const clientSelect = document.getElementById("pj-client");
     if (!clientSelect) return;
+    if (!isEnabled("CLIENTS_SECTION")) {
+      // 18 plan P2: Clients hidden. Keep the saved client so an edit never clears it.
+      clientSelect.innerHTML = "";
+      const keep = document.createElement("option");
+      keep.value = p?.client || "";
+      keep.textContent = p?.client || "";
+      keep.selected = true;
+      clientSelect.appendChild(keep);
+      return;
+    }
 
     clientSelect.innerHTML = `<option value="">Loading...</option>`;
 
@@ -1777,6 +1788,7 @@ const renderProjectDetails = (id, tab) => {
           // ✅ Convert Client field to dropdown with preselected value
           (async () => {
             const clientSelect = document.getElementById("pd-client");
+            if (!isEnabled("CLIENTS_SECTION")) return; // 18 plan P2: keep the saved client as it is
             clientSelect.innerHTML = `<option value="">Loading...</option>`;
 
             const res = await fetch(`${API_ROOT}/api/clients/names`);
@@ -2036,11 +2048,11 @@ const detailsTab = (p) => {
           </select>
         </div>
 
-        <div class="form-field">
+        <div class="form-field" ${isEnabled("CLIENTS_SECTION") ? "" : 'style="display:none"'}>
           <label class="form-label" for="pd-client">Client name</label>
           <select class="input-control readonly-input" id="pd-client" disabled data-current="${p.client || ""
     }">
-            <option value="">${p.client ? p.client : "Select Client"}</option>
+            <option value="${p.client || ""}">${p.client ? p.client : "Select Client"}</option>
           </select>
         </div>
 

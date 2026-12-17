@@ -1,5 +1,6 @@
 import { isManagerOrAdmin, isL2OrL3User, isSuperAdminUser, isTeamLeadUser } from './utils/accessControl.js';
 import { canViewApplication, canUseFunction } from './utils/roleSettings.js';
+import { isEnabled } from './features/featureFlags.js';
 
 // Access denied page for non-admin users
 const renderAccessDenied = (redirectPath = '#/') => {
@@ -119,6 +120,13 @@ export const router = async () => {
     const renderInternDetailPage = await loaders['/interns/detail']();
     await renderInternDetailPage(internId);
     updateActiveNav('/interns');
+    return;
+  }
+
+  // 18 plan P2: the Clients section is hidden until further notice (data and API are kept)
+  if (path === '/time-clients' && !isEnabled('CLIENTS_SECTION')) {
+    import('./components/toast.js').then(({ showToast }) => showToast('Clients section is temporarily unavailable.', 'info')).catch(() => {});
+    window.location.replace('#/time-projects');
     return;
   }
 

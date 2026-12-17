@@ -2,6 +2,7 @@
 // One line per scenario: [agent, what it is about, page that fixes it, the offer, steps shown on that page].
 // Wording and navigation only. The facts always come from the alert itself, and nothing here changes any record.
 import { canViewApplication } from '../utils/roleSettings.js';
+import { isEnabled } from './featureFlags.js';
 
 export const AGENT_LOOK = {
   supervisor: ['Supervisor', 'fa-brain', '#6366f1', '#a855f7'],
@@ -29,11 +30,12 @@ const PAGES = {
   '#/shift-settings': ['shift settings', 'shift_settings'], '#/login-settings': ['login settings', 'login_settings'],
   '#/role-settings': ['role settings', 'role_settings'], '#/agent-ops': ['VTAB Agents', ''],
 };
+if (!isEnabled('CLIENTS_SECTION')) delete PAGES['#/time-clients']; // 18 plan P2: no "take me to clients"
 // The same problem seen by a manager or administrator is fixed on the team's page, not on their own.
 const TEAM_PAGE = { '#/time-my-timesheet': '#/time-team-timesheet', '#/time-my-tasks': '#/time-projects', '#/attendance-my': '#/attendance-team', '#/leave-my': '#/leave-team', '#/permission': '#/inbox', '#/compoff': '#/inbox' };
 
 const MT = '#/time-my-timesheet', TT = '#/time-team-timesheet', TASKS = '#/time-my-tasks', PRJ = '#/time-projects', ATT = '#/attendance-my', ATEAM = '#/attendance-team',
-  LV = '#/leave-my', LTEAM = '#/leave-team', IN = '#/inbox', EMP = '#/employees', TEAM = '#/team-management', INT = '#/interns', AST = '#/assets', CL = '#/time-clients',
+  LV = '#/leave-my', LTEAM = '#/leave-team', IN = '#/inbox', EMP = '#/employees', TEAM = '#/team-management', INT = '#/interns', AST = '#/assets', CL = isEnabled('CLIENTS_SECTION') ? '#/time-clients' : '#/time-projects', // 18 plan P2
   LOG = '#/login-settings', SH = '#/shift-settings', HOL = '#/attendance-holidays', OPS = '#/agent-ops', CHAT = '#/chat', ROLE = '#/role-settings', LSET = '#/leave-settings', PER = '#/permission', CO = '#/compoff';
 
 const G = {

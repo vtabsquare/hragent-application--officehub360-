@@ -1,6 +1,7 @@
 import { state } from '../state.js';
 import { canUseFunction, canViewApplication } from '../utils/roleSettings.js';
 import { isL2OrL3User, isSuperAdminUser } from '../utils/accessControl.js';
+import { isEnabled } from '../features/featureFlags.js';
 
 export const getSidebarHTML = () => {
     const canViewTeamTimesheet = canViewApplication('time_team_timesheet');
@@ -9,7 +10,7 @@ export const getSidebarHTML = () => {
     const canViewEmployeeModule = canViewApplication('employee') || canViewApplication('employees') || canViewApplication('interns') || canViewApplication('team_management');
     const canViewInternsModule = canViewApplication('interns');
     const canViewSettings = canViewApplication('settings') || canViewApplication('leave_settings') || canViewApplication('login_settings') || canViewApplication('faceauth_settings') || canViewApplication('role_settings');
-    const canViewTimeTrackerModule = canViewApplication('time_tracker') || canViewApplication('time_my_tasks') || canViewApplication('time_my_timesheet') || canViewTeamTimesheet || canViewApplication('time_clients') || canViewApplication('time_projects');
+    const canViewTimeTrackerModule = canViewApplication('time_tracker') || canViewApplication('time_my_tasks') || canViewApplication('time_my_timesheet') || canViewTeamTimesheet || (canViewApplication('time_clients') && isEnabled('CLIENTS_SECTION')) || canViewApplication('time_projects');
     const canViewAttendanceModule = canViewApplication('attendance_tracker') || canViewApplication('attendance_my') || canViewTeamAttendance || canViewApplication('attendance_holidays');
     const canViewLeaveModule = canViewApplication('leave_tracker') || canViewApplication('leave_my') || canViewTeamLeaves || canViewApplication('compoff') || canViewApplication('permission');
     
@@ -62,7 +63,7 @@ export const getSidebarHTML = () => {
                 ${canViewApplication('time_my_tasks') ? '<li><a href="#/time-my-tasks" class="nav-link" data-page="time-my-tasks">My Tasks</a></li>' : ''}
                 ${canViewApplication('time_my_timesheet') ? '<li><a href="#/time-my-timesheet" class="nav-link" data-page="time-my-timesheet">My Timesheet</a></li>' : ''}
                 ${canViewTeamTimesheet ? '<li><a href="#/time-team-timesheet" class="nav-link" data-page="time-team-timesheet">My Team Timesheet</a></li>' : ''}
-                ${canViewApplication('time_clients') ? '<li><a href="#/time-clients" class="nav-link" data-page="time-clients">Clients</a></li>' : ''}
+                ${canViewApplication('time_clients') && isEnabled('CLIENTS_SECTION') ? '<li><a href="#/time-clients" class="nav-link" data-page="time-clients">Clients</a></li>' : ''}
                 ${canViewApplication('time_projects') ? '<li><a href="#/time-projects" class="nav-link" data-page="time-projects">Projects</a></li>' : ''}
             </ul>
         </li>` : ''}
