@@ -6357,6 +6357,22 @@ def checkout():
             "status": status,
         })
 
+        # 18 plan P1 (D4): time worked past the normal shift end pays back permission hours owed today.
+        # Never allowed to break the checkout itself.
+        permission_compensation, compensation_text = [], ""
+        try:
+            from permission import apply_checkout_compensation, compensation_message
+            checkin_dt = None
+            if session.get("checkin_timestamp"):
+                checkin_dt = datetime.fromtimestamp(int(session["checkin_timestamp"]) / 1000.0, tz=timezone.utc)
+            checkout_dt = local_now if getattr(local_now, "tzinfo", None) else None
+            permission_compensation = apply_checkout_compensation(
+                normalized_emp_id, checkout_dt=checkout_dt, session_checkin_dt=checkin_dt,
+                makeup_day=session.get("local_date") or local_now.date().isoformat())
+            compensation_text = compensation_message(permission_compensation)
+        except Exception as comp_err:
+            print(f"[WARN] Permission compensation step failed (checkout kept): {comp_err}")
+
         return jsonify(
             {
                 "success": True,
@@ -6366,6 +6382,8 @@ def checkout():
                 "total_hours": total_hours_today,
                 "total_seconds_today": total_seconds_today,
                 "status": status,
+                "permission_compensation": permission_compensation,
+                "permission_compensation_message": compensation_text,
             }
         )
     except Exception as e:

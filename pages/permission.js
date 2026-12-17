@@ -5,7 +5,10 @@ import { updateNotificationBadge } from "../features/notificationApi.js";
 import {
   createPermissionRequest,
   fetchPermissionRequests,
+  compensationBadgeHTML,
+  formatHoursMinutes,
 } from "../features/permissionApi.js";
+import "../features/compensation.css";
 import { fetchShiftSettings } from "../features/shiftSettingsApi.js";
 import { listEmployees } from "../features/employeeApi.js";
 import { isAdminUser } from "../utils/accessControl.js";
@@ -44,6 +47,14 @@ const getRemainingWorkWeekDates = (workWeek = "mon-sat") => {
 
 const formatCompensationLabel = (req) => {
   if (!req.compensationMode || req.compensationMode === "none") return "-";
+  const c = req.compensation; // 18 plan P1: status worked out on the server
+  if (c) {
+    if (c.status === "not_required") return "-";
+    const left = ["pending", "partial", "overdue"].includes(c.status)
+      ? `<div class="subtle" style="font-size:12px;">${formatHoursMinutes(c.remainingHours)} left &middot; by ${c.deadline || "-"}</div>`
+      : "";
+    return `${compensationBadgeHTML(c.status, c.compensatedHours, c.requiredHours)}${left}`;
+  }
   if (req.compensated) return `✅ Compensated (${req.compensationHours}h)`;
   const label = req.compensationMode === "today" ? "Today" : `Makeup: ${req.makeupDate || "-"}`;
   return `⏳ ${req.compensationHours}h due (${label})`;

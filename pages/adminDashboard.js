@@ -8,7 +8,9 @@ import { isAdminUser } from '../utils/accessControl.js';
 import { canViewApplication } from '../utils/roleSettings.js';
 import { state } from '../state.js';
 import { renderModal, closeModal } from '../components/modal.js';
-import { fetchCompensationDue } from '../features/permissionApi.js';
+import { fetchCompensationDue, compensationBadgeHTML, formatHoursMinutes, getCompensationDetail, recalculateCompensation, correctCompensation } from '../features/permissionApi.js';
+import { showToast } from '../components/toast.js';
+import '../features/compensation.css';
 import { mountAttendanceToday, refreshAttendanceToday } from '../features/attendanceToday.js';
 import { mountLoginActivity } from '../features/loginActivity.js';
 
@@ -386,7 +388,7 @@ export const renderAdminDashboard = async () => {
   try {
     const [data, dueData, overtimeData] = await Promise.all([
       loadAdminDashboardData(),
-      fetchCompensationDue().catch(() => []),
+      fetchCompensationDue('open').catch(() => []),
       fetchOvertimeInsight()
     ]);
     _lastOvertimeData = overtimeData;
@@ -1844,11 +1846,150 @@ const attachTabSwitcher = () => {
 };
 
 /**
- * Small, self-contained "Permission Compensation Due" panel. Deliberately
+ * Small, self-contained "Permission Compensation" panel (18 plan, P1). Deliberately
  * independent of loadAdminDashboardData()/refreshAndRender()'s tabbed
  * pipeline - it appends itself once to #app-content and refreshes on its
  * own, so it can't be affected by (or accidentally break) tab switching.
+ * Status comes from the server (pending / partial / completed / overdue / cancelled).
  */
+const COMP_FILTERS = [
+  { key: 'open', label: 'All open', match: (s) => ['pending', 'partial', 'overdue'].includes(s) },
+  { key: 'pending', label: 'Pending', match: (s) => s === 'pending' },
+  { key: 'partial', label: 'Partial', match: (s) => s === 'partial' },
+  { key: 'overdue', label: 'Overdue', match: (s) => s === 'overdue' },
+  { key: 'completed', label: 'Completed', match: (s) => s === 'completed' },
+  { key: 'cancelled', label: 'Cancelled', match: (s) => s === 'cancelled' },
+];
+let compFilter = 'open';
+let compRows = [];
+
+const drawCompensationPanel = (panel) => {
+  const filter = COMP_FILTERS.find((f) => f.key === compFilter) || COMP_FILTERS[0];
+  const shown = compRows.filter((d) => filter.match(d.status));
+  const chips = COMP_FILTERS.map((f) => {
+    const n = compRows.filter((d) => f.match(d.status)).length;
+    return `<button type="button" class="comp-chip ${f.key === compFilter ? 'active' : ''}" data-comp-filter="${f.key}">${f.label}<span class="count">${n}</span></button>`;
+  }).join('');
+  const rows = shown.map((d) => `
+      <tr>
+        <td><div style="font-weight:600;">${escapeHtml(d.employeeName)}</div><div class="subtle" style="font-size:12px;">${escapeHtml(d.employeeId)}</div></td>
+        <td>${escapeHtml(d.permissionDate || '-')}${d.startTime ? `<div class="subtle" style="font-size:12px;">${escapeHtml(d.startTime)}-${escapeHtml(d.endTime)}</div>` : ''}</td>
+        <td>${formatHoursMinutes(d.requiredHours)}</td>
+        <td>${formatHoursMinutes(d.compensatedHours)}</td>
+        <td>${formatHoursMinutes(d.remainingHours)}</td>
+        <td>${escapeHtml(d.makeupDate || '-')}</td>
+        <td>${compensationBadgeHTML(d.status, d.compensatedHours, d.requiredHours)}</td>
+        <td><button type="button" class="btn btn-secondary btn-sm" data-comp-review="${escapeHtml(d.id)}"><i class="fa-solid fa-magnifying-glass"></i> Review</button></td>
+      </tr>`).join('');
+  panel.innerHTML = `
+      <h3 style="margin-bottom: 8px;"><i class="fa-solid fa-hourglass-half"></i> Permission Compensation</h3>
+      <p class="subtle" style="margin-bottom: 12px;">Hours owed for permissions, and how much has been made up by working past the normal checkout. A day turns Present as soon as its hours are made up.</p>
+      <div class="comp-chips" role="tablist">${chips}</div>
+      ${shown.length ? `
+      <div class="table-container">
+        <table class="table">
+          <thead>
+            <tr><th>Employee</th><th>Permission date</th><th>Hours owed</th><th>Compensated</th><th>Remaining</th><th>Makeup date</th><th>Status</th><th></th></tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>` : '<p class="placeholder-text">Nothing to show for this filter.</p>'}
+    `;
+  panel.querySelectorAll('[data-comp-filter]').forEach((btn) => {
+    btn.onclick = () => { compFilter = btn.dataset.compFilter; drawCompensationPanel(panel); };
+  });
+  panel.querySelectorAll('[data-comp-review]').forEach((btn) => {
+    btn.onclick = () => openCompensationReview(btn.dataset.compReview);
+  });
+};
+
+const attendanceLine = (label, a) => {
+  if (!a) return `<div class="cell"><div class="k">${label}</div><div class="v">-</div></div>`;
+  const status = a.status ? ` &middot; ${escapeHtml(a.status)}` : '';
+  return `<div class="cell"><div class="k">${label} (${escapeHtml(a.date)})</div><div class="v">${formatHoursMinutes(a.worked_hours)} worked${status}</div></div>`;
+};
+
+const openCompensationReview = async (id) => {
+  let detail;
+  try {
+    detail = await getCompensationDetail(id);
+  } catch (err) {
+    showToast(err.message || 'Could not load the permission', 'error');
+    return;
+  }
+  const c = detail.compensation || {};
+  const p = detail.permission || {};
+  const log = (detail.log || []).slice().reverse().map((l) => `
+      <li><strong>${escapeHtml((l.event_type || '').replace('_', ' '))}</strong> &middot; ${escapeHtml(String(l.created_at || '').replace('T', ' ').slice(0, 16))}
+        ${l.performed_by ? ` &middot; by ${escapeHtml(l.performed_by)}` : ''}<br>
+        ${l.before ? `${escapeHtml(l.before.status || '')} ${formatHoursMinutes(l.before.compensated_hours)} &rarr; ` : ''}${l.after ? `${escapeHtml(l.after.status || '')} ${formatHoursMinutes(l.after.compensated_hours)}` : ''}
+        ${l.reason && !String(l.reason).startsWith('session:') ? `<div class="subtle">${escapeHtml(l.reason)}</div>` : ''}</li>`).join('') || '<li class="subtle">No changes recorded yet.</li>';
+  const html = `
+    <div class="comp-review-grid">
+      <div class="cell"><div class="k">Employee</div><div class="v">${escapeHtml(detail.employee_name || p.employee_id || '')}</div></div>
+      <div class="cell"><div class="k">Permission</div><div class="v">${escapeHtml(p.date || '')} ${escapeHtml(p.start_time || '')}-${escapeHtml(p.end_time || '')}</div></div>
+      <div class="cell"><div class="k">Owed / made up</div><div class="v">${formatHoursMinutes(c.compensated_hours)} / ${formatHoursMinutes(c.required_hours)}</div></div>
+      <div class="cell"><div class="k">Status</div><div class="v">${compensationBadgeHTML(c.status, c.compensated_hours, c.required_hours)}</div></div>
+      ${attendanceLine('Permission day', detail.attendance?.permission_day)}
+      ${attendanceLine('Makeup day', detail.attendance?.makeup_day)}
+    </div>
+    <h4 style="margin:8px 0;">History</h4>
+    <ul class="comp-log">${log}</ul>
+    <h4 style="margin:16px 0 0;">Correct</h4>
+    <div class="comp-form">
+      <label>Hours made up<input type="number" id="comp-hours" min="0" max="${c.required_hours || 0}" step="0.25" value="${c.compensated_hours || 0}" class="form-control"></label>
+      <label>Status<select id="comp-status" class="form-control">
+        <option value="">Work it out from the hours</option>
+        <option value="pending">Pending</option>
+        <option value="partial">Partial</option>
+        <option value="completed">Completed</option>
+        <option value="cancelled">Cancelled</option>
+      </select></label>
+      <label>Makeup date<input type="date" id="comp-makeup" value="${escapeHtml(c.deadline || '')}" class="form-control"></label>
+      <label class="wide">Reason (required)<textarea id="comp-reason" rows="2" class="form-control" placeholder="Why is this being corrected?"></textarea></label>
+    </div>`;
+  renderModal('Review compensation', html, [
+    { id: 'comp-recalc-btn', text: '<i class="fa-solid fa-rotate"></i> Recalculate', className: 'btn-secondary' },
+    { id: 'comp-save-btn', text: 'Save correction', className: 'btn-primary' },
+  ], 'large', 'Save', () => {
+    const recalc = document.getElementById('comp-recalc-btn');
+    const save = document.getElementById('comp-save-btn');
+    if (recalc) recalc.onclick = async () => {
+      recalc.disabled = true;
+      try {
+        const res = await recalculateCompensation(id);
+        showToast(`Recalculated: ${formatHoursMinutes(res.compensation?.compensated_hours)} made up (${res.compensation?.status})`, 'success');
+        closeModal();
+        renderCompensationDuePanel();
+      } catch (err) {
+        showToast(err.message, 'error');
+        recalc.disabled = false;
+      }
+    };
+    if (save) save.onclick = async () => {
+      const reason = document.getElementById('comp-reason')?.value.trim();
+      if (!reason) { showToast('Please give a reason for the correction.', 'warning'); return; }
+      const body = { reason };
+      const hours = document.getElementById('comp-hours')?.value;
+      const status = document.getElementById('comp-status')?.value;
+      const makeup = document.getElementById('comp-makeup')?.value;
+      if (hours !== '' && Number(hours) !== Number(c.compensated_hours || 0)) body.compensated_hours = Number(hours);
+      if (status) body.status = status;
+      if (makeup && makeup !== c.deadline) body.makeup_date = makeup;
+      save.disabled = true;
+      try {
+        const res = await correctCompensation(id, body);
+        showToast(`Saved: ${res.compensation?.status || 'updated'}`, 'success');
+        closeModal();
+        renderCompensationDuePanel();
+      } catch (err) {
+        showToast(err.message, 'error');
+        save.disabled = false;
+      }
+    };
+  });
+};
+
 const renderCompensationDuePanel = async () => {
   const appContent = document.getElementById('app-content');
   if (!appContent || !isAdminDashboardRoute()) return;
@@ -1863,49 +2004,13 @@ const renderCompensationDuePanel = async () => {
   }
 
   try {
-    const due = await fetchCompensationDue();
+    compRows = await fetchCompensationDue('all');
     if (!isAdminDashboardRoute()) return;
-
-    if (!due.length) {
-      panel.innerHTML = `
-        <h3 style="margin-bottom: 8px;"><i class="fa-solid fa-hourglass-half"></i> Permission Compensation Due</h3>
-        <p class="placeholder-text">No outstanding compensations.</p>
-      `;
-      return;
-    }
-
-    const rows = due.map((d) => `
-      <tr>
-        <td>${d.employeeId}</td>
-        <td>${d.employeeName}</td>
-        <td>${d.hoursDue}h</td>
-        <td>${d.makeupDate || '-'}</td>
-        <td><span class="status-badge ${d.overdue ? 'rejected' : 'pending'}">${d.overdue ? 'Overdue' : 'Due'}</span></td>
-      </tr>
-    `).join('');
-
-    panel.innerHTML = `
-      <h3 style="margin-bottom: 8px;"><i class="fa-solid fa-hourglass-half"></i> Permission Compensation Due</h3>
-      <p class="subtle" style="margin-bottom: 12px;">Employees who chose to compensate a Permission (today or a makeup day this week) but haven't yet worked off the owed hours.</p>
-      <div class="table-container">
-        <table class="table">
-          <thead>
-            <tr>
-              <th>Employee ID</th>
-              <th>Name</th>
-              <th>Hours Due</th>
-              <th>Makeup Day</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>
-    `;
+    drawCompensationPanel(panel);
   } catch (err) {
     console.warn('[ADMIN-DASHBOARD] Failed to load compensation due panel:', err);
     if (isAdminDashboardRoute()) {
-      panel.innerHTML = `<p class="placeholder-text error-message">Failed to load compensation due: ${err.message || err}</p>`;
+      panel.innerHTML = `<p class="placeholder-text error-message">Failed to load compensation due: ${escapeHtml(err.message || String(err))}</p>`;
     }
   }
 };

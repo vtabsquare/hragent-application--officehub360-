@@ -402,6 +402,11 @@ export async function performCheckOut(employeeId, location = null) {
     if (!response.ok || !data.success) {
         throw new Error(data.message || data.error || 'Check-out failed');
     }
+
+    // 18 plan P1: tell the employee when staying back paid off a permission
+    if (data.permission_compensation_message) {
+        import('../components/toast.js').then(({ showToast }) => showToast(data.permission_compensation_message, 'success', 7000)).catch(() => {});
+    }
     
     // Update local cache with new status
     lastStatusResponse = {

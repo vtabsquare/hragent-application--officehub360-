@@ -1,0 +1,21 @@
+/* 18 plan P1 - permission compensation badges, filter chips and review drawer */
+.comp-badge { display:inline-flex; align-items:center; gap:4px; padding:2px 10px; border-radius:9999px; font-size:12px; font-weight:600; white-space:nowrap; }
+.comp-badge small { font-weight:500; opacity:.85; }
+.comp-pending   { background:var(--warning-soft, #fffbeb); color:var(--warning-dark, #b45309); }
+.comp-partial   { background:var(--info-soft, #e0f2fe);    color:var(--info-dark, #0369a1); }
+.comp-completed { background:var(--success-soft, #ecfdf5); color:var(--success-dark, #047857); }
+.comp-overdue   { background:var(--danger-soft, #fef2f2);  color:var(--danger-dark, #b91c1c); }
+.comp-cancelled { background:var(--surface-hover, #f1f5f9); color:var(--text-secondary, #475569); }
+.comp-chips { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
+.comp-chip { border:1px solid var(--border-color, #e2e8f0); background:var(--surface-color, #fff); color:var(--text-secondary, #475569); border-radius:9999px; padding:4px 12px; font-size:12px; cursor:pointer; }
+.comp-chip.active { background:var(--primary-color, #4f46e5); border-color:var(--primary-color, #4f46e5); color:#fff; }
+.comp-chip .count { margin-left:6px; font-weight:700; }
+.comp-review-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:12px; margin-bottom:16px; }
+.comp-review-grid .cell { background:var(--surface-alt, #f8fafc); border-radius:8px; padding:10px 12px; }
+.comp-review-grid .cell .k { font-size:12px; color:var(--text-muted, #94a3b8); }
+.comp-review-grid .cell .v { font-size:15px; font-weight:600; color:var(--text-primary, #0f172a); }
+.comp-log { list-style:none; margin:0; padding:0; max-height:200px; overflow:auto; }
+.comp-log li { border-left:3px solid var(--border-color, #e2e8f0); padding:6px 10px; margin-bottom:6px; font-size:13px; }
+.comp-form { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-top:12px; }
+.comp-form label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--text-secondary, #475569); }
+.comp-form .wide { grid-column:1 / -1; }

@@ -1011,6 +1011,17 @@ def perform_checkout_v2(employee_id, tz_name="Asia/Calcutta", location=None):
             except Exception as e:
                 print(f"[ATTENDANCE-V2] Update attendance checkout error: {e}")
 
+    # 18 plan P1 (D4): time worked past the normal shift end pays back permission hours owed today
+    permission_compensation = []
+    try:
+        from permission import apply_checkout_compensation
+        permission_compensation = apply_checkout_compensation(
+            employee_id, checkout_dt=now_utc,
+            session_checkin_dt=datetime.fromtimestamp(int(checkin_ts_val), tz=timezone.utc),
+            makeup_day=today_date)
+    except Exception as comp_err:
+        print(f"[ATTENDANCE-V2] Permission compensation step failed (checkout kept): {comp_err}")
+
     emit_attendance_changed(employee_id, "checkout")
 
     try:
@@ -1030,6 +1041,7 @@ def perform_checkout_v2(employee_id, tz_name="Asia/Calcutta", location=None):
         "total_seconds_today": total_seconds,
         "status_code": status,
         "duration_text": duration_text,
+        "permission_compensation": permission_compensation,
     }
 
 
@@ -1142,6 +1154,14 @@ def force_attendance_checkout_for_logout(employee_ids=None, tz_name="Asia/Calcut
     }
 
 
+def _compensation_message(results):
+    try:
+        from permission import compensation_message
+        return compensation_message(results)
+    except Exception:
+        return ""
+
+
 @attendance_v2_bp.route('/checkout', methods=['POST'])
 def checkout_v2():
     """
@@ -1178,6 +1198,8 @@ def checkout_v2():
             "total_seconds_today": total_seconds,
             "is_active_session": False,
             "status_code": status,
+            "permission_compensation": result.get("permission_compensation") or [],
+            "permission_compensation_message": _compensation_message(result.get("permission_compensation")),
             "display": {
                 "checkout_local": localize_time(now_utc, tz_name),
                 "session_text": format_duration_text(session_seconds),

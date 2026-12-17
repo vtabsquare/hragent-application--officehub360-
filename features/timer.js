@@ -375,7 +375,11 @@ const stopTimer = async () => {
             const location = await getGeolocation();
 
             // Call backend check-out
-            const { checkout_time, duration, total_hours, total_seconds_today } = await checkOut(state.user.id, location);
+            const { checkout_time, duration, total_hours, total_seconds_today, permission_compensation_message } = await checkOut(state.user.id, location);
+            // 18 plan P1: tell the employee when staying back paid off a permission
+            if (permission_compensation_message) {
+                import('../components/toast.js').then(({ showToast }) => showToast(permission_compensation_message, 'success', 7000)).catch(() => {});
+            }
             // Agents (A6): check right now whether this was an early check-out with no leave or permission
             import('./agentApi.js').then(({ agentApi }) => agentApi.checkedOut()).catch(() => {});
 

@@ -47,7 +47,9 @@ TABLES: Dict[str, Tuple[str, ...]] = {
                           "crc6f_starttime", "crc6f_endtime", "crc6f_status", "crc6f_reason", "crc6f_pausedat",
                           "crc6f_approvedby", "crc6f_rejectionreason", "crc6f_compensationmode", "crc6f_makeupdate",
                           "crc6f_compensationhours", "crc6f_compensated", "crc6f_appliedby",
-                          "crc6f_appliedforothers", "created_at"),
+                          "crc6f_appliedforothers", "created_at",
+                          # 18 plan P1 (read only when the 018 SQL has been run, see all_permissions)
+                          "crc6f_compensatedhours", "crc6f_compensationstatus"),
     "crc6f_compensatoryrequests": ("crc6f_compensatoryrequestid", "crc6f_employeeid", "crc6f_workdate",
                                    "crc6f_dateworked", "crc6f_totaldays", "crc6f_status", "crc6f_approvedby",
                                    "crc6f_approvedon", "crc6f_credited", "created_at"),
@@ -162,6 +164,9 @@ class RestReader:
                     break
             self._cache[key] = (_time.monotonic(), out)
             return out
+
+
+_COMP_COLUMNS_018 = ("crc6f_compensatedhours", "crc6f_compensationstatus")
 
 
 # ---------------------------------------------------------------- normalising
@@ -323,7 +328,9 @@ class SupabaseReadOnlyRepo(ReadOnlyRepo):
         try:
             for p in self.all_permissions():
                 if p.get("makeup_date") == day and not p.get("compensated") and p.get("mode") not in ("", "none"):
-                    owed[p["employee_id"]] = owed.get(p["employee_id"], 0.0) + float(p.get("makeup_hours") or 0)
+                    left = p.get("remaining_hours")
+                    left = float(p.get("makeup_hours") or 0) if left is None else float(left)
+                    owed[p["employee_id"]] = owed.get(p["employee_id"], 0.0) + left
         except Exception:
             return {}
         return owed
@@ -387,7 +394,15 @@ class SupabaseReadOnlyRepo(ReadOnlyRepo):
 
     def all_permissions(self):
         out = []
-        for r in self.api.rows("crc6f_permissions"):
+        cols = TABLES["crc6f_permissions"]
+        try:
+            rows = self.api.rows("crc6f_permissions", cols)
+        except RuntimeError:  # the 018 compensation columns are not in this database yet
+            rows = self.api.rows("crc6f_permissions", tuple(c for c in cols if c not in _COMP_COLUMNS_018))
+        for r in rows:
+            owed = _num(r.get("crc6f_compensationhours")) or 0.0
+            done = _num(r.get("crc6f_compensatedhours")) or 0.0
+            comp_status = str(r.get("crc6f_compensationstatus") or "").strip().lower()
             out.append({"code": r.get("crc6f_permission_code"), "employee_id": norm_id(r.get("crc6f_employeeid")),
                         "date": _date(r.get("crc6f_date")), "start_time": str(r.get("crc6f_starttime") or "")[:5],
                         "end_time": str(r.get("crc6f_endtime") or "")[:5],
@@ -398,7 +413,11 @@ class SupabaseReadOnlyRepo(ReadOnlyRepo):
                         "mode": str(r.get("crc6f_compensationmode") or "").lower(),
                         "makeup_date": _date(r.get("crc6f_makeupdate")),
                         "makeup_hours": _num(r.get("crc6f_compensationhours")),
-                        "compensated": bool(r.get("crc6f_compensated")),
+                        # made up = the old flag, or the 018 status / hours say nothing is owed any more
+                        "compensated": bool(r.get("crc6f_compensated")) or comp_status in ("completed", "cancelled", "not_required")
+                                       or (owed > 0 and done >= owed - 5 / 60.0),
+                        "compensated_hours": done, "remaining_hours": max(0.0, round(owed - done, 2)),
+                        "compensation_status": comp_status or None,
                         "applied_by": norm_id(r.get("crc6f_appliedby")) or None,
                         "for_others": bool(r.get("crc6f_appliedforothers")), "created_at": _ts(r.get("created_at"))})
         return [x for x in out if x["date"]]
