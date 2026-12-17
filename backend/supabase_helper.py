@@ -439,6 +439,10 @@ _PK_MAP = {
     "crc6f_hr_clients": "crc6f_hr_clientsid",
     "crc6f_hr_projectheaders": "crc6f_hr_projectheaderid",
     "crc6f_hr_projectdetailses": "crc6f_hr_projectdetailsid",
+    # 18 plan tables
+    "crc6f_hr_projectversions": "crc6f_hr_projectversionid",
+    "crc6f_holiday_upload_batches": "batch_id",
+    "crc6f_permission_compensation_log": "id",
     "crc6f_hr_taskdetailses": "crc6f_hr_taskdetailsid",
     "crc6f_hr_projectcontributorses": "crc6f_hr_projectcontributorsid",
     "crc6f_hr_timesheetlogs": "crc6f_hr_timesheetlogid",

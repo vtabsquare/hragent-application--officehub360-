@@ -306,6 +306,8 @@ def update_task(guid):
             "start_time": "crc6f_starttime",
             "due_date": "crc6f_duedate",
             "due_time": "crc6f_duetime",
+            "version_id": "crc6f_versionid",  # 18 plan P7
+            "board_id": "crc6f_boardid",
             **PHASE_FIELDS,
         }
 

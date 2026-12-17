@@ -171,6 +171,8 @@ app.register_blueprint(chat_bp)
 app.register_blueprint(attendance_v2_bp)  # Backend-authoritative attendance (v2)
 app.register_blueprint(bp_overdue)  # Overdue tasks notification system
 app.register_blueprint(permission_bp)  # Hour-based Permission short-leave module
+from projects_extra import bp_projects_extra  # 18 plan: version sections, internal categories, task calendar
+app.register_blueprint(bp_projects_extra)
 from agent_records import bp as agent_records_bp
 app.register_blueprint(agent_records_bp)  # read-only: the values behind a change an agent prepares
 

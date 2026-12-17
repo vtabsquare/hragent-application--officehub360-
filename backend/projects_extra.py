@@ -1,0 +1,228 @@
+"""18 plan P6, P7 and P9: version sections for the VTAB tracker, starter Internal categories, and task marks for the
+My Attendance calendar.
+
+Versions: the app already keeps a project's versions as boards (crc6f_hr_projectdetailses), and tasks belong to a
+board. crc6f_hr_projectversions stores, per board, which section it is in (current / next / closed) and its order,
+so every existing version and task appears in the tracker without moving any data.
+"""
+import uuid
+from datetime import date, datetime, timedelta
+
+from flask import Blueprint, jsonify, request
+
+import callers
+import project_rules
+
+bp_projects_extra = Blueprint("projects_extra", __name__, url_prefix="/api")
+
+VERSIONS = "crc6f_hr_projectversions"
+BOARDS = "crc6f_hr_projectdetailses"
+SECTIONS = ("current", "next", "closed")
+DEFAULT_INTERNAL_CATEGORIES = ["Python Meetings", "Client Meetings", "Internal Team Meetings", "Administrative",
+                               "Documentation", "Follow-ups", "Ad-hoc"]
+
+
+def _q(entity, **filters):
+    from dataverse_helper import query_records
+    return query_records(entity, filters=filters or None) or []
+
+
+def _error(message, status):
+    return jsonify({"success": False, "error": message}), status
+
+
+def _require_manager():
+    who = callers.require_caller()
+    if not (who["is_admin"] or who["is_manager"]):
+        raise callers.NotAllowed("Only a manager or admin can do this.")
+    return who
+
+
+# ------------------------------------------------------------------ versions
+def _sections(project_code):
+    try:
+        return {r.get("crc6f_versionid"): r for r in _q(VERSIONS, crc6f_projectid=project_code)}
+    except Exception:
+        return None  # table not created yet (sql/018)
+
+
+@bp_projects_extra.route("/projects/<project_code>/versions", methods=["GET"])
+def list_versions(project_code):
+    """Boards of the project with their section. A board with no section yet is 'next', except that when the project
+    has no current version the most recently created open board is shown as current."""
+    try:
+        boards = _q(BOARDS, crc6f_projectid=project_code)
+        stored = _sections(project_code)
+        tasks = project_rules.project_tasks(project_code)
+        out = []
+        for b in boards:
+            bid = b.get("crc6f_boardid")
+            meta = (stored or {}).get(bid) or {}
+            board_tasks = [t for t in tasks if t.get("crc6f_boardid") == bid]
+            out.append({
+                "version_id": bid, "guid": b.get("crc6f_hr_projectdetailsid"), "name": b.get("crc6f_boardname") or bid,
+                "description": b.get("crc6f_description") or b.get("crc6f_boarddescription") or "",
+                "section_type": meta.get("crc6f_sectiontype") or None, "sort_order": meta.get("crc6f_sortorder") or 0,
+                "created_at": b.get("created_at"), "task_count": len(board_tasks),
+                "done_count": sum(1 for t in board_tasks if project_rules.is_done(t.get("crc6f_taskstatus"))),
+            })
+        if out and not any(v["section_type"] == "current" for v in out):
+            unset = [v for v in out if not v["section_type"]]
+            if unset:
+                max(unset, key=lambda v: str(v.get("created_at") or ""))["section_type"] = "current"
+        for v in out:
+            v["section_type"] = v["section_type"] or "next"
+        order = {s: i for i, s in enumerate(SECTIONS)}
+        out.sort(key=lambda v: (order[v["section_type"]], v["sort_order"], str(v.get("created_at") or "")))
+        return jsonify({"success": True, "versions": out, "sections_saved": stored is not None}), 200
+    except Exception as e:
+        return _error(str(e), 500)
+
+
+@bp_projects_extra.route("/projects/<project_code>/versions/<version_id>/section", methods=["PUT"])
+def set_version_section(project_code, version_id):
+    """{section_type, sort_order?}. Making one 'current' moves the previous current version to 'closed'."""
+    try:
+        _require_manager()
+        if project_rules.project_category(project_code) == "internal":
+            return _error("Internal projects have no versions.", 409)
+        body = request.get_json(silent=True) or {}
+        section = str(body.get("section_type") or "").lower()
+        if section not in SECTIONS:
+            return _error("section_type must be current, next or closed.", 400)
+        stored = _sections(project_code)
+        if stored is None:
+            return _error("Version sections need the 018 database update first (sql/018_officehub360_enhancements.sql).", 409)
+        from dataverse_helper import create_record, update_record
+        who = callers.current() or {}
+
+        def save(vid, sec, sort=None):
+            row = stored.get(vid)
+            data = {"crc6f_sectiontype": sec}
+            if sort is not None:
+                data["crc6f_sortorder"] = int(sort)
+            if row:
+                update_record(VERSIONS, row.get("crc6f_hr_projectversionid"), data)
+            else:
+                board = next((b for b in _q(BOARDS, crc6f_projectid=project_code) if b.get("crc6f_boardid") == vid), {})
+                create_record(VERSIONS, {"crc6f_versionid": vid, "crc6f_projectid": project_code,
+                                         "crc6f_versionname": board.get("crc6f_boardname") or vid,
+                                         "created_by": who.get("employee_id"), "crc6f_sortorder": int(sort or 0), **data})
+
+        if section == "current":
+            for vid, row in stored.items():
+                if vid != version_id and row.get("crc6f_sectiontype") == "current":
+                    save(vid, "closed")
+        save(version_id, section, body.get("sort_order"))
+        return jsonify({"success": True}), 200
+    except callers.NotAllowed as no:
+        return no.response()
+    except Exception as e:
+        return _error(str(e), 500)
+
+
+# ------------------------------------------------------------------ internal categories
+@bp_projects_extra.route("/projects/internal/default-categories", methods=["POST"])
+def create_default_internal_categories():
+    """Creates the starter Internal work categories. Safe to run again: names that exist are skipped."""
+    try:
+        _require_manager()
+        from dataverse_helper import create_record
+        existing = {str(p.get("crc6f_projectname") or "").strip().lower() for p in _q(project_rules.PROJECTS)}
+        ids = {str(p.get("crc6f_projectid") or "") for p in _q(project_rules.PROJECTS)}
+        created, skipped = [], []
+        n = 1
+        for name in DEFAULT_INTERNAL_CATEGORIES:
+            if name.lower() in existing:
+                skipped.append(name)
+                continue
+            while f"INT{n:03d}" in ids:
+                n += 1
+            pid = f"INT{n:03d}"
+            ids.add(pid)
+            create_record(project_rules.PROJECTS, {"crc6f_projectid": pid, "crc6f_projectname": name,
+                                                   "crc6f_projectstatus": "Active", "crc6f_projectcategory": "internal"})
+            created.append({"project_id": pid, "name": name})
+        return jsonify({"success": True, "created": created, "skipped": skipped}), 200
+    except callers.NotAllowed as no:
+        return no.response()
+    except Exception as e:
+        if "crc6f_projectcategory" in str(e):
+            return _error("Internal categories need the 018 database update first (sql/018_officehub360_enhancements.sql).", 409)
+        return _error(str(e), 500)
+
+
+# ------------------------------------------------------------------ calendar task marks (P9)
+def _d(value):
+    try:
+        return date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return None
+
+
+def build_task_calendar(tasks, start, end, today=None):
+    """Per date: {completed, overdue, due, active} task ids, plus the task list. Rules:
+    completed -> its completedon date; due -> its due date while open and not overdue; overdue -> only when the due
+    date is before today and the task isn't done (marked on the due date and on today); active -> each day from
+    start to due/completion (multi-day bar)."""
+    today = today or datetime.now().date()
+    days = {}
+
+    def mark(d, kind, tid):
+        if d and start <= d <= end:
+            bucket = days.setdefault(d.isoformat(), {"completed": [], "overdue": [], "due": [], "active": []})
+            if tid not in bucket[kind]:
+                bucket[kind].append(tid)
+
+    items = []
+    for t in tasks:
+        tid = t.get("crc6f_taskid") or t.get("crc6f_hr_taskdetailsid")
+        status = t.get("crc6f_taskstatus")
+        done = project_rules.is_done(status)
+        if project_rules.is_closed(status) and not done:
+            continue  # cancelled / deleted
+        completed = _d(t.get("crc6f_completedon")) or (_d(t.get("updated_at")) if done else None)
+        due = _d(t.get("crc6f_duedate"))
+        begin = _d(t.get("crc6f_startdate")) or _d(t.get("crc6f_assigneddate")) or _d(t.get("created_at"))
+        overdue = project_rules.is_overdue(t, today)
+        if done:
+            mark(completed, "completed", tid)
+        elif overdue:
+            mark(due, "overdue", tid)
+            mark(today, "overdue", tid)
+        elif due:
+            mark(due, "due", tid)
+        stop = completed if done else (due if due and due >= today else today)
+        if begin and stop and stop > begin:
+            d = max(begin, start)
+            while d <= min(stop, end):
+                mark(d, "active", tid)
+                d += timedelta(days=1)
+        items.append({"task_id": tid, "guid": t.get("crc6f_hr_taskdetailsid"), "name": t.get("crc6f_taskname"),
+                      "status": status, "project_id": t.get("crc6f_projectid"),
+                      "category": t.get("crc6f_projectcategory"), "start_date": begin.isoformat() if begin else None,
+                      "due_date": due.isoformat() if due else None,
+                      "completed_on": completed.isoformat() if completed else None, "is_overdue": overdue})
+    return days, items
+
+
+@bp_projects_extra.route("/my-tasks/calendar", methods=["GET"])
+def my_tasks_calendar():
+    """?from=YYYY-MM-DD&to=YYYY-MM-DD[&employee_id=] - a manager may ask for their own team."""
+    try:
+        who = callers.require_caller()
+        employee = callers.act_for(request.args.get("employee_id") or who["employee_id"])
+        start, end = _d(request.args.get("from")), _d(request.args.get("to"))
+        if not start or not end or end < start or (end - start).days > 62:
+            return _error("from and to are required (YYYY-MM-DD, at most 62 days apart).", 400)
+        hidden = {str(p.get("crc6f_projectid")) for p in _q(project_rules.PROJECTS) if int(p.get("statecode") or 0) != 0}
+        tasks = [t for t in _q(project_rules.TASKS)
+                 if project_rules.assigned_to_matches(t.get("crc6f_assignedto"), employee)
+                 and str(t.get("crc6f_projectid")) not in hidden]
+        days, items = build_task_calendar(tasks, start, end)
+        return jsonify({"success": True, "employee_id": employee, "from": start.isoformat(), "to": end.isoformat(),
+                        "days": days, "tasks": items}), 200
+    except callers.NotAllowed as no:
+        return no.response()
+    except Exception as e:
+        return _error(str(e), 500)
