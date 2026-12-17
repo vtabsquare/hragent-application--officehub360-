@@ -297,7 +297,7 @@ class RequestDesk:
         emp = norm(user["employee_id"])
         kind = body.get("kind")
         if user.get("level") == "L5":
-            raise Refused("Super admins don't have tasks of their own, so there is nothing to ask for.", 403)
+            raise Refused("Full-access admins don't have tasks of their own, so there is nothing to ask for.", 403)
         if kind == "blocked":
             return self._blocked(user, body, auth)
         if kind == "time" and isinstance(body.get("items"), list):

@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from .requests_desk import CLOSED, Refused, _nice, norm
 
 ADMIN, TEAM = "admin", "team"
-LEVELS = {"L1": "Employee", "L4": "Team Lead", "L2": "Manager", "L3": "Admin", "L5": "Super Admin"}
+LEVELS = {"L1": "Employee", "L4": "Team Lead", "L2": "Manager", "L3": "Admin", "L5": "Admin (full access)"}
 WEEKS = {"mon-fri": "Monday to Friday", "mon-sat": "Monday to Saturday"}
 DAYS = {"P": "Present", "HL": "Half day", "A": "Absent"}
 PROJECT_STATES = ("Active", "Inactive", "Cancelled", "Completed")
@@ -126,7 +126,7 @@ class Action:
     def managed(self, eng, user, f, about) -> bool:
         """For a manager: is everyone this is about in their team?"""
         if not self.asks and self.who == ADMIN:
-            raise Refused("Only an admin or super admin can do this.", 403)
+            raise Refused("Only an admin or full-access admin can do this.", 403)
         return bool(about) and all(eng.in_team(user["employee_id"], e) for e in about)
 
     # ---- reading, deciding, saving
@@ -217,9 +217,9 @@ class ChangeRole(_Login):
     def rules(self, eng, f, user):
         if user.get("level") != "L5":
             if eng.level(f["employee"]) == "L5":
-                raise Refused("Only a super admin can change a super admin’s role.", 403)
+                raise Refused("Only a full-access admin can change a full-access admin's role.", 403)
             if f["role"] == "L5" and any(a.get("level") == "L5" for a in eng.rt.repo.access_levels().values()):
-                raise Refused("There is already a super admin. Only a super admin can add another.", 403)
+                raise Refused("There is already a full-access admin. Only a full-access admin can add another.", 403)
 
     def want(self, eng, f, old):
         return {"role": f["role"]}
@@ -239,7 +239,7 @@ class AccountStatus(_Login):
 
     def rules(self, eng, f, user):
         if user.get("level") != "L5" and eng.level(f["employee"]) == "L5":
-            raise Refused("Only a super admin can switch a super admin’s account on or off.", 403)
+            raise Refused("Only a full-access admin can switch a full-access admin's account on or off.", 403)
 
     def want(self, eng, f, old):
         if old["status"] == "Locked" and f["status"] == "Active":
@@ -431,7 +431,7 @@ class FaceSwitch(Action):
 
 
 class _Company(Action):
-    """Company-wide settings: admins and super admins only."""
+    """Company-wide settings: admins and full-access admins only."""
     who, asks = ADMIN, False
 
 
@@ -525,7 +525,9 @@ class RolePermission(_Company):
     labels = {"on": "Allowed"}
 
     def rules(self, eng, f, user):
-        f["role"] = next((k for k, v in LEVELS.items() if f["role"].casefold() in (k.casefold(), v.casefold())), f["role"])
+        typed = f["role"].casefold()
+        f["role"] = next((k for k, v in LEVELS.items() if typed in (k.casefold(), v.casefold())),
+                         "L5" if typed.replace(" ", "").replace("-", "") in ("superadmin", "fullaccessadmin") else f["role"])
         f["key"] = re.sub(r"\s+", "_", f["key"].strip().lower())
         f.setdefault("type", "applications")
 
@@ -1119,7 +1121,7 @@ class _Work(Action):
         if not eng.people()[norm(emp)].get("active", True):
             raise Refused(f"{eng.label(emp)} is no longer active.")
         if eng.level(emp) == "L5":
-            raise Refused("A super admin doesn’t get tasks.")
+            raise Refused("A full-access admin doesn’t get tasks.")
         if not eng.is_admin(user) and norm(emp) != norm(user["employee_id"]) and not eng.in_team(user["employee_id"], emp) and not manages_project(eng, user, project):
             raise Refused(f"{eng.label(emp)} isn’t in your team.", 403)
 

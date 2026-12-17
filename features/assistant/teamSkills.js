@@ -209,7 +209,7 @@ async function orgPendingSummary(caps) {
 // ------------------------------------------------------------ refusals etc.
 const REFUSALS = {
     org_only: 'That’s an organisation-wide question, which only admins can ask.',
-    no_personal: 'Super admins don’t check in, log hours or request leave, so there is nothing of your own to show. Ask me about the team instead.',
+    no_personal: 'Full-access admins don’t check in, log hours or request leave, so there is nothing of your own to show. Ask me about the team instead.',
     cannot_approve: 'Your role can’t approve or reject requests. Your manager does that in the Inbox.',
 };
 

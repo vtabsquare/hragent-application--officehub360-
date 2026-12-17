@@ -8,7 +8,7 @@ Admin rights come from the access level only: never from a job title, an employe
 EMPLOYEE, MANAGER, ADMIN, TEAM_LEAD, SUPER_ADMIN = "L1", "L2", "L3", "L4", "L5"
 LEVELS = (EMPLOYEE, MANAGER, ADMIN, TEAM_LEAD, SUPER_ADMIN)
 RANK = {EMPLOYEE: 1, TEAM_LEAD: 2, MANAGER: 3, ADMIN: 4, SUPER_ADMIN: 5}
-NAMES = {EMPLOYEE: "Employee", TEAM_LEAD: "Team Lead", MANAGER: "Manager", ADMIN: "Admin", SUPER_ADMIN: "Super Admin"}
+NAMES = {EMPLOYEE: "Employee", TEAM_LEAD: "Team Lead", MANAGER: "Manager", ADMIN: "Admin", SUPER_ADMIN: "Admin (full access)"}
 
 #: pages the super admin has, and the personal ones they never have (16 plan, 2.2)
 SUPER_ADMIN_APPLICATIONS = [
@@ -55,14 +55,14 @@ def role_change_refusal(actor_level, actor_id, target_id, old, new, super_admins
     if old == new:
         return ""
     if not is_admin(actor_level):
-        return "Only an admin or super admin can change a role."
+        return "Only an admin or full-access admin can change a role."
     if actor_id and target_id and str(actor_id).upper() == str(target_id).upper() and rank(new) > rank(old):
         return "You can't raise your own role."
     if old == SUPER_ADMIN:
         if not is_super_admin(actor_level):
-            return "Only a super admin can change a super admin's role."
+            return "Only a full-access admin can change a full-access admin's role."
         if super_admins_left < 1:
-            return "This is the last active super admin. Make someone else super admin first."
+            return "This is the last active full-access admin. Make someone else full-access admin first."
     if new == SUPER_ADMIN and super_admins_left >= 1 and not is_super_admin(actor_level):
-        return "There is already a super admin. Only a super admin can add another."
+        return "There is already a full-access admin. Only a full-access admin can add another."
     return ""

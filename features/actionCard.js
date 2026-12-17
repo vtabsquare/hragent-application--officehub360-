@@ -28,7 +28,7 @@ function control(f, value, id, n) {
   const list = listFor(f);
   return `<input class="input-control" ${at} type="${type}" value="${esc(String(value ?? '').trim())}" ${type === 'number' ? 'min="0" step="any"' : 'maxlength="500"'} ${list ? `list="ac-${n}-${list}" autocomplete="off"` : ''}>`;
 }
-const LEVELS = { L1: 'Employee', L2: 'Manager', L3: 'Admin', L4: 'Team Lead', L5: 'Super Admin' };
+const LEVELS = { L1: 'Employee', L2: 'Manager', L3: 'Admin', L4: 'Team Lead', L5: 'Admin (full access)' };
 const PHASES = { unpaid: 'Unpaid internship', paid: 'Paid internship', probation: 'Probation', postprob: 'After probation', approve: 'Approve', reject: 'Reject' };
 
 const STATE = {

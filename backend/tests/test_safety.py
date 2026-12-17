@@ -282,7 +282,7 @@ def test_sign_in_carries_the_super_admin_role(client, db):
 def test_a_super_admin_is_not_tracked(client, db, method, url):
     for body in ({"employee_id": "EMP005"}, {}):
         res = client.post(url, json=body, headers=token("EMP005"))
-        assert res.status_code == 403 and "super admin" in res.get_json()["error"]
+        assert res.status_code == 403 and "full-access admin" in res.get_json()["error"]
     assert client.post(url, json={"employee_id": "EMP005"}, headers=token("EMP003")).get_json()["code"] == "NOT_TRACKED"
     assert db.writes == []
 

@@ -177,7 +177,7 @@ def install_untracked(app) -> None:
         subjects = _subjects() or ([who["employee_id"]] if who else [])
         if all(callers.is_tracked(s) for s in subjects):
             return None
-        why = f"{what} isn't available for a super admin, because super admins aren't tracked."
+        why = f"{what} isn't available for a full-access admin, because full-access admins aren't tracked."
         return jsonify({"success": False, "status": "error", "error": why, "message": why, "code": "NOT_TRACKED"}), 403
 
 

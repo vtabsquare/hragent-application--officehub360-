@@ -144,11 +144,11 @@ class ActionEngine:
         """"confirm" or "ask" (an admin has to confirm it). Raises Refused when this person can't even ask."""
         me, about = norm(user["employee_id"]), [norm(e) for e in action.people(self, f) if e]
         if not self.is_manager(user):
-            raise Refused("Only a manager, admin or super admin can do this.", 403)
+            raise Refused("Only a manager, admin or full-access admin can do this.", 403)
         if me in about and not action.own_ok:
             raise Refused(action.own_refusal, 403)
         if action.tracked and any(self.level(e) == "L5" for e in about):
-            raise Refused("Super admins aren’t tracked, so there is nothing to change here.", 409)
+            raise Refused("Full-access admins aren’t tracked, so there is nothing to change here.", 409)
         if self.is_admin(user):
             return "confirm"
         mine = action.managed(self, user, f, about)

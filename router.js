@@ -24,7 +24,7 @@ const renderNotForRole = () => {
     <div class="card" style="padding: 40px; text-align: center;" role="status">
       <i class="fa-solid fa-user-shield" style="font-size: 44px; color: var(--text-secondary); margin-bottom: 16px;"></i>
       <h2>Not available for your role</h2>
-      <p style="color: var(--text-secondary);">Super admins don't check in, log hours or request leave, so this page doesn't apply to you.</p>
+      <p style="color: var(--text-secondary);">Full-access admins don't check in, log hours or request leave, so this page doesn't apply to you.</p>
       <a class="btn btn-primary" href="#/" style="margin-top: 16px; display: inline-block;">Go to Home</a>
     </div>`;
 };

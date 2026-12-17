@@ -49,6 +49,8 @@ def seed(db):
     db.add("crc6f_compensatoryrequests", crc6f_compensatoryrequestid="c1", crc6f_employeeid="EMP001", crc6f_workdate=day(-4), crc6f_totaldays=1, crc6f_status="Pending")
     db.add("crc6f_hr_projectheaders", crc6f_hr_projectheaderid="ph1", crc6f_projectid="P1", crc6f_projectname="Portal", crc6f_client="Acme", crc6f_manager="Ravi Test",
            crc6f_projectstatus="Active", crc6f_startdate=day(-60), crc6f_enddate=day(60))
+    for who, name in (("EMP001", "Asha Test"), ("EMP004", "Tara Test")):  # 18 plan P6: tasks go to contributors only
+        db.add("crc6f_hr_projectcontributorses", crc6f_recordid=f"REC-{who}", crc6f_employeeid=who, crc6f_employeename=name, crc6f_projectid="P1")
     db.add("crc6f_hr_projectdetailses", crc6f_hr_projectdetailsid="bd1", crc6f_boardid="B1", crc6f_boardname="Version 1", crc6f_projectid="P1")
     db.add("crc6f_hr_clients", crc6f_hr_clientsid="cl1", crc6f_clientid="C1", crc6f_clientname="Acme", crc6f_phone="1")
     db.add("crc6f_hr_taskdetailses", crc6f_hr_taskdetailsid="t1", crc6f_taskid="TASK001", crc6f_taskname="Export", crc6f_projectid="P1", crc6f_assignedto="EMP001:Asha Test",
@@ -112,7 +114,7 @@ CASES = {
     "task.change": ({"task": "TASK001", "due_date": day(6), "employee": "EMP004"}, lambda d: row(d, "crc6f_hr_taskdetailses", crc6f_taskid="TASK001")["crc6f_assignedto"].startswith("EMP004"), "yes"),
     "project.change": ({"project": "P1", "end_date": day(90)}, lambda d: row(d, "crc6f_hr_projectheaders", crc6f_projectid="P1")["crc6f_enddate"] == day(90), "yes"),
     "client.change": ({"client": "Acme", "phone": "98400"}, lambda d: row(d, "crc6f_hr_clients", crc6f_clientid="C1")["crc6f_phone"] == "98400", "yes"),
-    "contributor.add": ({**E1, "project": "P1"}, lambda d: row(d, "crc6f_hr_projectcontributorses", crc6f_employeeid="EMP001")["crc6f_projectid"] == "P1", "yes"),
+    "contributor.add": ({"employee": "EMP002", "project": "P1"}, lambda d: row(d, "crc6f_hr_projectcontributorses", crc6f_employeeid="EMP002")["crc6f_projectid"] == "P1", "yes"),
     "message.send": ({**E1, "text": "Please fill in your timesheet."}, None, "yes"),
 }
 
@@ -304,8 +306,8 @@ def test_a_card_belongs_to_the_person_who_prepared_it(rt):
     ("shift.change", {**E1, "preset": "Night"}, "There are: Shift 1"),
     ("leave.decide", {**E1, "decision": "reject"}, "reason for rejecting"),
     ("leave.apply", {**E1, "leave_type": "casual", "start": (MONDAY + timedelta(days=3)).isoformat(), "reason": "x"}, "already has Casual Leave"),
-    ("account.role", {"employee": "EMP005", "role": "L1"}, "Only a super admin"),
-    ("account.role", {**E1, "role": "L5"}, "already a super admin"),
+    ("account.role", {"employee": "EMP005", "role": "L1"}, "Only a full-access admin"),
+    ("account.role", {**E1, "role": "L5"}, "already a full-access admin"),
     ("manager.set", {"employee": "EMP002", "manager": "EMP001"}, "circle"),
     ("asset.assign", {"employee": "EMP004", "asset": "LP-2"}, "has to be returned first"),
     ("attendance.correct", {**E1, "date": day(2), "check_in": "09:00"}, "hasn’t come yet"),

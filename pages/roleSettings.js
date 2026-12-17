@@ -17,7 +17,7 @@ const DEFAULT_ROLES = [
     { key: 'L2', name: 'Manager' },
     { key: 'L4', name: 'Team Lead' },
     { key: 'L3', name: 'Admin' },
-    { key: 'L5', name: 'Super Admin' }
+    { key: 'L5', name: 'Admin (full access)' }
 ];
 
 let activeRoles = [...DEFAULT_ROLES];
@@ -282,7 +282,7 @@ function renderContent() {
         ${activeRole === 'L5' ? `
             <div class="role-alert info">
                 <i class="fa-solid fa-circle-info"></i>
-                <span>Super admins have everything an admin has, except the personal pages: nobody tracks their attendance, hours or leave.</span>
+                <span>Full-access admins have everything an admin has, except the personal pages: nobody tracks their attendance, hours or leave.</span>
             </div>
         ` : ''}
         ${activeRole === 'L3' ? `

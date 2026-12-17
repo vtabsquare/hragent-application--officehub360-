@@ -2,7 +2,7 @@ import { state } from '../state.js';
 
 // Rank, not number: employee (L1) < team lead (L4) < manager (L2) < admin (L3) < super admin (L5).
 // Rights come from the access level only: never from a job title, an employee ID or an email address.
-export const ROLE_NAMES = { L1: 'User', L4: 'Team Lead', L2: 'Manager', L3: 'Admin', L5: 'Super Admin' };
+export const ROLE_NAMES = { L1: 'User', L4: 'Team Lead', L2: 'Manager', L3: 'Admin', L5: 'Admin (full access)' };
 
 /** 'L1'..'L5' out of whatever was stored ("l3", "L 3", "Level 3"), or '' when there is no level in it. */
 export const normalizeRole = (value) => {

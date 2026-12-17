@@ -19,7 +19,7 @@ const DEFAULT_ROLES = [
     { key: 'L2', name: 'Manager' },
     { key: 'L4', name: 'Team Lead' },
     { key: 'L3', name: 'Admin' },
-    { key: 'L5', name: 'Super Admin' }
+    { key: 'L5', name: 'Admin (full access)' }
 ];
 let availableRoles = [...DEFAULT_ROLES];
 

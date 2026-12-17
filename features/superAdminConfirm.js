@@ -23,7 +23,7 @@ export async function confirmSuperAdmin({ name, loginId }) {
     dialog.className = 'ap-dialog';
     dialog.setAttribute('aria-labelledby', 'sa-title');
     dialog.innerHTML = `
-        <h2 id="sa-title">Make ${esc(name || 'this person')} a super admin?</h2>
+        <h2 id="sa-title">Make ${esc(name || 'this person')} a full-access admin?</h2>
         <p>They can see and decide everything in the company, and change who has which role.</p>
         <h3>What stops for them</h3>
         <ul>
@@ -35,7 +35,7 @@ export async function confirmSuperAdmin({ name, loginId }) {
         ${pending ? `<h3>Still open</h3><ul class="ap-warn">${pending}</ul>` : ''}
         ${problem ? `<p class="ap-warn">${esc(problem)} Check their tasks and requests yourself first.</p>` : ''}
         <p>Old records stay as they are. They sign in again for the new role to start.</p>
-        <div class="ap-actions"><button type="button" class="btn btn-secondary" value="no">Cancel</button><button type="button" class="btn btn-primary" value="yes">Make super admin</button></div>`;
+        <div class="ap-actions"><button type="button" class="btn btn-secondary" value="no">Cancel</button><button type="button" class="btn btn-primary" value="yes">Give full access</button></div>`;
     document.body.appendChild(dialog);
     dialog.showModal();
     return new Promise((resolve) => {

@@ -231,7 +231,7 @@ def _coerce_client_local_datetime(client_time_str, timezone_name):
         return None
 
 def admin_required(f):
-    """Only a signed-in admin or super admin; who that is comes from the signed token."""
+    """Only a signed-in admin or full-access admin; who that is comes from the signed token."""
     @wraps(f)
     def decorated_function(*args, **kwargs):
         try:
@@ -5546,7 +5546,7 @@ def unlock_login_account(login_id):
 
 @app.route("/api/login-accounts/<login_id>/handover", methods=["GET"])
 def login_account_handover(login_id):
-    """What someone has open before they become super admin, so it can be handed over first (16 plan, B5)."""
+    """What someone has open before they become full-access admin, so it can be handed over first (16 plan, B5)."""
     try:
         callers.require_admin()
         record = get_record(get_login_table(get_access_token()), (login_id or "").strip("{}"))
@@ -5612,9 +5612,9 @@ def _check_role_change(record, new_level, new_status=None, deleting=False):
     stops = deleting or str(new_status or "Active").strip().lower() in ("inactive", "disabled", "locked")
     if roles.is_super_admin(old) and stops:
         if not who["is_super_admin"]:
-            raise callers.NotAllowed("Only a super admin can switch off a super admin's account.")
+            raise callers.NotAllowed("Only a full-access admin can switch off a full-access admin's account.")
         if left < 1:
-            raise callers.NotAllowed("This is the last active super admin. Make someone else super admin first.")
+            raise callers.NotAllowed("This is the last active full-access admin. Make someone else full-access admin first.")
 
 
 def _login_level_for(designation):
@@ -18225,7 +18225,7 @@ def update_role_permission():
     try:
         who = callers.require_admin()
         if roles.is_super_admin(role_key) and not who["is_super_admin"]:
-            raise callers.NotAllowed("Only a super admin can change the Super Admin role.")
+            raise callers.NotAllowed("Only a full-access admin can change the Admin (full access) role.")
     except callers.NotAllowed as no:
         return no.response()
         
