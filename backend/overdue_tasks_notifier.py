@@ -273,8 +273,16 @@ def check_overdue_tasks():
             due_time_str = task.get("crc6f_duetime")
             
             # Skip completed/cancelled tasks
-            if task_status in ["completed", "cancelled", "canceled"]:
+            if task_status in ["completed", "cancelled", "canceled", "done", "closed"]:
                 continue
+            # 18 plan D5: no overdue mails about tasks of inactive employees
+            try:
+                import employee_scope
+                if task.get("crc6f_assignedto") and all(
+                        employee_scope.is_inactive(a) for a in _parse_assigned_to(task.get("crc6f_assignedto")) or [task.get("crc6f_assignedto")]):
+                    continue
+            except Exception:
+                pass
             
             if not due_date_str:
                 continue

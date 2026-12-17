@@ -2,6 +2,7 @@ import { state } from '../state.js';
 import { getPageContentHTML } from '../utils.js';
 import { renderModal, closeModal } from '../components/modal.js';
 import { listEmployees, listAllEmployees, createEmployee, updateEmployee, deleteEmployee } from '../features/employeeApi.js';
+import { isActiveEmployee } from '../utils/activeEmployees.js';
 import { getUserAccessContext } from '../utils/accessControl.js';
 
 import { cachedFetch, TTL, clearCacheByPrefix } from '../features/cache.js';
@@ -135,7 +136,27 @@ const initPhotoUploader = (initialPhoto = null) => {
     }
 };
 
+// 18 plan P3: Active / Inactive / All, kept in the address (#/employees?status=inactive) so a refresh keeps it
+const EMP_STATUS_FILTERS = ['active', 'inactive', 'all'];
+const readEmpStatusFilter = () => {
+    try {
+        const q = (window.location.hash.split('?')[1] || '');
+        const v = new URLSearchParams(q).get('status');
+        return EMP_STATUS_FILTERS.includes(v) ? v : 'active';
+    } catch { return 'active'; }
+};
+const writeEmpStatusFilter = (value) => {
+    try {
+        const [path, q = ''] = window.location.hash.split('?');
+        const params = new URLSearchParams(q);
+        if (value === 'active') params.delete('status'); else params.set('status', value);
+        const qs = params.toString();
+        history.replaceState(null, '', `${window.location.pathname}${window.location.search}${path}${qs ? `?${qs}` : ''}`);
+    } catch { /* address bar is optional */ }
+};
+
 export const renderEmployeesPage = async (filter = '', page = empCurrentPage) => {
+    const empStatusFilter = readEmpStatusFilter();
     const isTableMode = employeeViewMode === 'table';
     const { isTeamLead, canManageEmployees } = getEmployeeAccess();
     const controls = `
@@ -241,7 +262,7 @@ export const renderEmployeesPage = async (filter = '', page = empCurrentPage) =>
             department: e.department || '',
             role: '',
             employmentType: 'Full-time',
-            status: (e.active === true || e.active === 'true' || e.active === 1 || e.active === 'Active') ? 'Active' : 'Inactive',
+            status: isActiveEmployee(e) ? 'Active' : 'Inactive',
             employeeFlag: e.employee_flag,
             photo: normalizePhoto(e.photo || e.profile_picture)
         }));
@@ -271,7 +292,15 @@ export const renderEmployeesPage = async (filter = '', page = empCurrentPage) =>
     }
 
     const isSearching = !!(filter && filter.trim());
-    const visibleEmployees = (state.employees || []).filter((e) => !isTeamLead || !isInternRecord(e));
+    const roleVisible = (state.employees || []).filter((e) => !isTeamLead || !isInternRecord(e));
+    const statusCounts = {
+        active: roleVisible.filter((e) => e.status === 'Active').length,
+        inactive: roleVisible.filter((e) => e.status !== 'Active').length,
+        all: roleVisible.length,
+    };
+    const visibleEmployees = roleVisible.filter((e) => empStatusFilter === 'all'
+        || (empStatusFilter === 'active' ? e.status === 'Active' : e.status !== 'Active'));
+    state.employeesFiltered = visibleEmployees; // bulk actions and export use the filtered set
     const sortedEmployees = visibleEmployees
         .filter(e =>
             e.name.toLowerCase().includes(filter.toLowerCase()) ||
@@ -411,6 +440,9 @@ export const renderEmployeesPage = async (filter = '', page = empCurrentPage) =>
                     <i class="fa-solid fa-search"></i>
                     <input type="text" id="employee-search-input" placeholder="Search by name or ID" value="${filter}">
                 </div>
+                <div class="emp-status-segment" role="tablist" aria-label="Employee status">
+                    ${EMP_STATUS_FILTERS.map((k) => `<button type="button" role="tab" aria-selected="${k === empStatusFilter}" class="emp-status-btn ${k === empStatusFilter ? 'active' : ''}" data-emp-status="${k}">${k[0].toUpperCase()}${k.slice(1)} <span class="count">${statusCounts[k]}</span></button>`).join('')}
+                </div>
             </div>
             <div id="employee-card-view" class="employee-card-grid view-mode ${isTableMode ? '' : 'view-mode-visible'}">
                 ${cardsMarkup}
@@ -449,6 +481,14 @@ export const renderEmployeesPage = async (filter = '', page = empCurrentPage) =>
         tableBtn.addEventListener('click', () => applyViewState('table'));
         applyViewState(employeeViewMode);
     }
+
+    document.querySelectorAll('[data-emp-status]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            writeEmpStatusFilter(btn.dataset.empStatus);
+            const current = document.getElementById('employee-search-input')?.value || '';
+            renderEmployeesPage(current, 1);
+        });
+    });
 
     // Wire up search input
     const searchInput = document.getElementById('employee-search-input');
@@ -592,7 +632,7 @@ export const renderBulkDeletePage = async () => {
                 jobTitle: e.designation || '',
                 contactNumber: e.contact_number || '',
                 department: e.department || '',
-                status: (e.active === true || e.active === 'true' || e.active === 1 || e.active === 'Active') ? 'Active' : 'Inactive'
+                status: isActiveEmployee(e) ? 'Active' : 'Inactive'
             }));
 
             // Load deleted employees
@@ -1467,7 +1507,7 @@ export const showBulkDeleteModal = () => {
                 jobTitle: e.designation || '',
                 contactNumber: e.contact_number || '',
                 department: e.department || '',
-                status: (e.active === true || e.active === 'true' || e.active === 1 || e.active === 'Active') ? 'Active' : 'Inactive'
+                status: isActiveEmployee(e) ? 'Active' : 'Inactive'
             }));
         } catch (err) {
             console.error('Failed to load all employees for bulk delete:', err);
@@ -1692,7 +1732,7 @@ export const handleRestoreSingle = async (employeeId) => {
                 jobTitle: e.designation || '',
                 contactNumber: e.contact_number || '',
                 department: e.department || '',
-                status: (e.active === true || e.active === 'true' || e.active === 1 || e.active === 'Active') ? 'Active' : 'Inactive'
+                status: isActiveEmployee(e) ? 'Active' : 'Inactive'
             }));
             renderBulkDeleteTable();
         } else {
@@ -1748,7 +1788,7 @@ export const handleRestoreSelected = async () => {
                 jobTitle: e.designation || '',
                 contactNumber: e.contact_number || '',
                 department: e.department || '',
-                status: (e.active === true || e.active === 'true' || e.active === 1 || e.active === 'Active') ? 'Active' : 'Inactive'
+                status: isActiveEmployee(e) ? 'Active' : 'Inactive'
             }));
             renderBulkDeleteTable();
         } else {
@@ -2245,7 +2285,7 @@ const handleRestoreAll = async () => {
                     jobTitle: e.designation || '',
                     contactNumber: e.contact_number || '',
                     department: e.department || '',
-                    status: (e.active === true || e.active === 'true' || e.active === 1 || e.active === 'Active') ? 'Active' : 'Inactive'
+                    status: isActiveEmployee(e) ? 'Active' : 'Inactive'
                 }));
                 renderBulkDeleteTable();
             } else {

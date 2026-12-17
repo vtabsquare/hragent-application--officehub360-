@@ -189,3 +189,15 @@ def super_admin_ids(fresh: bool = False) -> frozenset:
 
 def is_tracked(employee) -> bool:
     return emp_id(employee) not in super_admin_ids()
+
+
+def is_counted(employee) -> bool:
+    """Tracked and not inactive (18 plan, D5): who dashboards, monitors and reminders count. The Login Activity
+    monitor keeps using is_tracked(), so inactive employees stay visible there."""
+    if not is_tracked(employee):
+        return False
+    try:
+        import employee_scope
+        return not employee_scope.is_inactive(employee)
+    except Exception:
+        return True

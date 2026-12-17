@@ -83,8 +83,8 @@ def perform_leave_reset(get_supabase_fn, triggered_by: str = "scheduler") -> dic
         emp_id = row.get("crc6f_employeeid") or row.get("crc6f_empid") or "UNKNOWN"
         rec_id = row.get("crc6f_hr_leavemangementid")
 
-        if not callers.is_tracked(emp_id):
-            continue  # a super admin has no leave; the old record stays as it is
+        if not callers.is_counted(emp_id):
+            continue  # a super admin (or, 18 plan D5, an inactive employee) has no leave; the old record stays as it is
 
         if not rec_id:
             logger.warning(f"[LEAVE-RESET] Skipping row with no PK for emp: {emp_id}")

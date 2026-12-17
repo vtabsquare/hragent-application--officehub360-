@@ -12241,3 +12241,9 @@ body.dark-theme .ts-mon-badge-none {
 .admin-card-hightech .admin-table-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(0, 0, 0, 0.2);
 }
+
+/* 18 plan P3 - Employees Active / Inactive / All segment */
+.emp-status-segment { display:inline-flex; gap:2px; padding:3px; border-radius:10px; background:var(--surface-alt, #f1f5f9); border:1px solid var(--border-color, #e2e8f0); margin-left:auto; }
+.emp-status-btn { border:0; background:transparent; color:var(--text-secondary, #475569); font-size:13px; font-weight:500; padding:6px 12px; border-radius:8px; cursor:pointer; }
+.emp-status-btn .count { margin-left:4px; font-weight:700; opacity:.8; }
+.emp-status-btn.active { background:var(--surface-color, #fff); color:var(--primary-color, #4f46e5); box-shadow:var(--shadow-xs, 0 1px 2px rgba(15,23,42,.06)); }

@@ -75,6 +75,14 @@ def _apply_member_rpt(payload: dict) -> dict:
 # CHATBOT AUTOMATION - Helper Functions
 # --------------------------------------------------------------
 
+def _active_only(rows):
+    try:
+        import employee_scope
+        return employee_scope.filter_active(rows)
+    except Exception:
+        return rows
+
+
 def fuzzy_match_name(search_name, employees):
     """Find the best matching employee by name using fuzzy matching."""
     if not search_name or not employees:
@@ -257,7 +265,7 @@ def chatbot_search_employee():
             return jsonify({'error': 'Name is required'}), 400
         
         # Get all employees
-        employees = dataverse_get(EMPLOYEE_ENTITY_SET).get("value", [])
+        employees = _active_only(dataverse_get(EMPLOYEE_ENTITY_SET).get("value", []))  # 18 plan D5
         
         best_match, all_matches = fuzzy_match_name(search_name, employees)
         
@@ -392,7 +400,7 @@ def chatbot_read_conversation():
         
         # If target_name provided, find the employee
         if target_name and not target_employee_id:
-            employees = dataverse_get(EMPLOYEE_ENTITY_SET).get("value", [])
+            employees = _active_only(dataverse_get(EMPLOYEE_ENTITY_SET).get("value", []))  # 18 plan D5
             best_match, _ = fuzzy_match_name(target_name, employees)
             if best_match:
                 target_employee_id = best_match.get("crc6f_employeeid")
@@ -476,7 +484,7 @@ def chatbot_reply():
         
         # If target_name provided, find the employee
         if target_name and not target_employee_id:
-            employees = dataverse_get(EMPLOYEE_ENTITY_SET).get("value", [])
+            employees = _active_only(dataverse_get(EMPLOYEE_ENTITY_SET).get("value", []))  # 18 plan D5
             best_match, _ = fuzzy_match_name(target_name, employees)
             if best_match:
                 target_employee_id = best_match.get("crc6f_employeeid")

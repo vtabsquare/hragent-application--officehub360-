@@ -101,6 +101,12 @@ def _process_face_auth_alerts():
             if not callers.is_tracked(employee_id):
                 continue  # super admins have no face verification to keep up
             try:
+                import employee_scope
+                if employee_scope.is_inactive(employee_id):
+                    continue  # 18 plan D5: no alerts for inactive employees
+            except Exception:
+                pass
+            try:
                 rows = query_records("crc6f_table12s", filters={"crc6f_employeeid": employee_id})
                 if not rows:
                     continue

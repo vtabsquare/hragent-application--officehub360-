@@ -191,6 +191,13 @@ try:
 except Exception as _guard_err:
     raise RuntimeError("The sign-in check could not start, so the server won't either.") from _guard_err
 
+# 18 plan D5: org-wide request lists leave out inactive employees (Login Activity is not affected)
+try:
+    import employee_scope
+    employee_scope.install_inactive_filter(app)
+except Exception as _scope_err:
+    print(f"[WARN] Inactive-employee list filter not installed: {_scope_err}")
+
 # Start the midnight auto-checkout scheduler (daemon thread, no extra dependency)
 try:
     _setup_attendance_scheduler(app)
@@ -8065,8 +8072,14 @@ def list_projects():
             "crc6f_estimationcost,crc6f_noofcontributors,crc6f_projectdescription,"
             "crc6f_hr_projectheaderid,createdon"
         )
-        url = f"{RESOURCE}/api/data/v9.2/{entity_set}?{select}&$top=5000"
+        url = f"{RESOURCE}/api/data/v9.2/{entity_set}?{select},statecode,crc6f_projectcategory&$top=5000"
         resp = get_dataverse_session().get(url, headers=headers, timeout=15)
+        if resp.status_code != 200:  # sql/018 not run yet: read without the category column
+            url = f"{RESOURCE}/api/data/v9.2/{entity_set}?{select},statecode&$top=5000"
+            resp = get_dataverse_session().get(url, headers=headers, timeout=15)
+        if resp.status_code != 200:
+            url = f"{RESOURCE}/api/data/v9.2/{entity_set}?{select}&$top=5000"
+            resp = get_dataverse_session().get(url, headers=headers, timeout=15)
         if resp.status_code != 200:
             return jsonify({"success": False, "error": resp.text}), resp.status_code
 
@@ -8076,6 +8089,10 @@ def list_projects():
         q = (request.args.get("search") or "").strip().lower()
         status = (request.args.get("status") or "").strip().lower()
         sort = (request.args.get("sort") or "recent").strip().lower()
+        # 18 plan P6: ?category=realtime|internal; soft-deleted projects (statecode 1) are left out
+        import project_rules
+        category_filter = (request.args.get("category") or "").strip().lower()
+        include_deleted = (request.args.get("include_deleted") or "").lower() == "true"
 
         def match(v):
             if not q:
@@ -8100,7 +8117,16 @@ def list_projects():
                 "crc6f_projectdescription": r.get("crc6f_projectdescription"),
                 "crc6f_hr_projectheaderid": r.get("crc6f_hr_projectheaderid"),
                 "createdon": r.get("createdon"),
+                "crc6f_projectcategory": project_rules.project_category(r),
+                "statecode": r.get("statecode") or 0,
             }
+            try:
+                if int(item["statecode"] or 0) != 0 and not include_deleted:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            if category_filter in project_rules.CATEGORIES and item["crc6f_projectcategory"] != category_filter:
+                continue
             if q and not (match(item["crc6f_projectid"]) or match(item["crc6f_projectname"]) or match(item["crc6f_client"])):
                 continue
             if status and str(item.get("crc6f_projectstatus") or "").strip().lower() != status:
@@ -8184,7 +8210,20 @@ def create_project():
             "crc6f_noofcontributors": int(data.get("crc6f_noofcontributors") or 0),
             "crc6f_projectdescription": data.get("crc6f_projectdescription"),
         }
-        created = create_record(entity_set, payload)
+        # 18 plan P6: Real-Time (default) or Internal ("Admin Works & Other Tasks")
+        import project_rules
+        try:
+            category = project_rules.normalize_category(data.get("crc6f_projectcategory") or data.get("category"))
+        except project_rules.RuleError as rule:
+            return jsonify(rule.body()), rule.status
+        if category != "realtime":
+            payload["crc6f_projectcategory"] = category
+        try:
+            created = create_record(entity_set, payload)
+        except Exception as create_err:
+            if "crc6f_projectcategory" in str(create_err):
+                return jsonify({"success": False, "error": "Internal projects need the 018 database update first (sql/018_officehub360_enhancements.sql)."}), 409
+            raise
         return jsonify({"success": True, "project": created}), 201
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
@@ -8224,6 +8263,18 @@ def update_project(record_id):
                     except (ValueError, TypeError):
                         val = 0.0
                 payload[k] = val
+        # 18 plan P6: the category can only change while the project has no tasks
+        if "crc6f_projectcategory" in data or "category" in data:
+            import project_rules
+            try:
+                new_cat = project_rules.normalize_category(data.get("crc6f_projectcategory") or data.get("category"))
+                current = get_record(entity_set, record_id) or {}
+                if new_cat != project_rules.project_category(current):
+                    if project_rules.project_tasks(current.get("crc6f_projectid")):
+                        raise project_rules.RuleError("The category can't be changed once the project has tasks.", 409)
+                    payload["crc6f_projectcategory"] = new_cat
+            except project_rules.RuleError as rule:
+                return jsonify(rule.body()), rule.status
         update_record(entity_set, record_id, payload)
         return jsonify({"success": True})
     except Exception as e:
@@ -8232,11 +8283,13 @@ def update_project(record_id):
 
 @app.route("/api/projects/<record_id>", methods=["DELETE"])
 def delete_project(record_id):
+    """18 plan P6: soft delete (statecode 1). Tasks, contributors and time stay; the project and its tasks are
+    hidden from lists and My Tasks while it is inactive."""
     try:
         token = get_access_token()
         entity_set = get_projects_entity(token)
-        delete_record(entity_set, record_id)
-        return jsonify({"success": True})
+        update_record(entity_set, record_id, {"statecode": 1, "statuscode": 2})
+        return jsonify({"success": True, "soft_deleted": True})
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
@@ -8354,7 +8407,7 @@ def bulk_delete_projects():
                 rec_id = vals[0].get("crc6f_hr_projectheaderid")
                 if not rec_id:
                     raise ValueError("Record ID missing")
-                delete_record(entity_set, rec_id)
+                update_record(entity_set, rec_id, {"statecode": 1, "statuscode": 2})  # 18 plan P6: soft delete
                 results.append({"projectid": pid_norm, "status": "deleted"})
             except Exception as row_err:
                 results.append({"projectid": pid, "status": "error", "error": str(row_err)})
@@ -9823,7 +9876,7 @@ def get_admin_attendance_monitoring_today():
         active_field = field_map.get('active')
         for rec in employee_rows:
             emp_id = _norm_emp(rec.get(id_field))
-            if not emp_id or not callers.is_tracked(emp_id):
+            if not emp_id or not callers.is_counted(emp_id):  # 18 plan D5: inactive left out
                 continue
             details[emp_id] = {"department": rec.get(field_map.get('department') or '') or "",
                                "designation": rec.get(field_map.get('designation') or '') or ""}
@@ -9884,7 +9937,7 @@ def get_admin_attendance_monitoring_today():
         latest_by_employee = {}
         for row in login_rows:
             emp_id = _norm_emp(row.get(LA_FIELD_EMPLOYEE_ID))
-            if not emp_id or not callers.is_tracked(emp_id):
+            if not emp_id or not callers.is_counted(emp_id):  # 18 plan D5: inactive left out
                 continue
             prev = latest_by_employee.get(emp_id)
             if (not prev) or (_to_sort_key(row) >= _to_sort_key(prev)):

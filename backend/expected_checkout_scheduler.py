@@ -55,6 +55,11 @@ def _owed_compensation_hours_today(employee_id, today_str):
             mode = str(row.get("crc6f_compensationmode") or "none").strip().lower()
             if mode == "none":
                 continue
+            # 18 plan P1: a rejected/cancelled permission owes nothing. A partly made-up one still counts in full,
+            # because the hours already credited today are part of the time worked today.
+            status = str(row.get("crc6f_status") or "").strip().lower()
+            if status.startswith(("cancel", "reject")) or str(row.get("crc6f_compensationstatus") or "").lower() == "cancelled":
+                continue
             owed += float(row.get("crc6f_compensationhours") or 0)
         return owed
     except Exception as e:
