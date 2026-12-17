@@ -176,3 +176,61 @@ def quick_answer(question: str, user_name: str = "User") -> str:
     """Quick helper for simple questions."""
     result = ask_gemini(question)
     return result.get("answer") if result.get("success") else (result.get("error") or "Sorry, I couldn't answer that.")
+
+
+# ------------------------------------------------------------------ 18 plan P8: holiday list from an image or PDF
+HOLIDAY_IMAGE_PROMPT = (
+    "This file is a list of company or public holidays. Read every holiday in it and reply with JSON only: "
+    "an array of objects with the keys name, date (YYYY-MM-DD), type (public, national, festival, optional or company), "
+    "location (or \"All\") and description (or \"\"). No other text, no markdown. "
+    "If a date has no year, use {year}. If you can't read any holiday, reply with []."
+)
+
+
+def extract_holidays_from_image(data: bytes, mime: str, year=None) -> dict:
+    """Sends the picture/PDF bytes to Gemini and returns {success, holidays:[...]} or {success: False, error}.
+
+    Only the file and the fixed instruction above are sent. The bytes are never written to disk.
+    """
+    import base64
+
+    if not GEMINI_API_KEY:
+        return {"success": False, "error": "Reading pictures needs the Gemini key (GEMINI_API_KEY) on the server. Upload a CSV or Excel file instead."}
+    the_year = str(year or datetime_year())
+    payload = {
+        "contents": [{"role": "user", "parts": [
+            {"text": HOLIDAY_IMAGE_PROMPT.replace("{year}", the_year)},
+            {"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode("ascii")}},
+        ]}],
+        "generationConfig": {"maxOutputTokens": 4096, "temperature": 0, "responseMimeType": "application/json"},
+    }
+    try:
+        response = requests.post(GEMINI_API_URL, headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
+                                 json=payload, timeout=60)
+    except Exception as exc:
+        return {"success": False, "error": f"Gemini couldn't be reached: {exc}"}
+    if response.status_code != 200:
+        return {"success": False, "error": f"Gemini couldn't read the file ({response.status_code})."}
+    try:
+        parts = response.json()["candidates"][0]["content"]["parts"]
+        text = "".join(p.get("text", "") for p in parts).strip()
+        return {"success": True, "holidays": parse_holiday_json(text)}
+    except Exception:
+        return {"success": False, "error": "Gemini's answer wasn't a holiday list. Try a clearer picture or a CSV file."}
+
+
+def parse_holiday_json(text: str) -> list:
+    """Takes the JSON array out of a model reply (tolerates ```json fences)."""
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (text or "").strip())
+    start, end = text.find("["), text.rfind("]")
+    if start < 0 or end < start:
+        raise ValueError("no JSON array")
+    items = json.loads(text[start:end + 1])
+    if not isinstance(items, list):
+        raise ValueError("not a list")
+    return [i for i in items if isinstance(i, dict)]
+
+
+def datetime_year() -> int:
+    from datetime import date
+    return date.today().year

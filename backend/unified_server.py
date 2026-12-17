@@ -173,6 +173,8 @@ app.register_blueprint(bp_overdue)  # Overdue tasks notification system
 app.register_blueprint(permission_bp)  # Hour-based Permission short-leave module
 from projects_extra import bp_projects_extra  # 18 plan: version sections, internal categories, task calendar
 app.register_blueprint(bp_projects_extra)
+from holiday_bulk import bp_holiday_bulk  # 18 plan P8: holiday upload from CSV / Excel / picture
+app.register_blueprint(bp_holiday_bulk)
 from agent_records import bp as agent_records_bp
 app.register_blueprint(agent_records_bp)  # read-only: the values behind a change an agent prepares
 
@@ -12570,6 +12572,34 @@ def get_all_clients():
         return jsonify({"success": False, "error": str(e)}), 500
 
 # ================== HOLIDAY MANAGEMENT ROUTES ==================
+HOLIDAY_EXTRA_COLUMNS = "crc6f_holidaytype,crc6f_location,crc6f_description,crc6f_iconkey,crc6f_source,crc6f_year"
+
+
+def _holiday_extra_fields(data, creating=False):
+    """18 plan P8: optional type / location / description / icon from the single-holiday form."""
+    import holiday_bulk
+    out = {}
+    if "crc6f_holidaytype" in data or creating:
+        out["crc6f_holidaytype"] = holiday_bulk.normalize_type(data.get("crc6f_holidaytype"))
+    if "crc6f_location" in data or creating:
+        out["crc6f_location"] = (str(data.get("crc6f_location") or "").strip() or "All")[:100]
+    if "crc6f_description" in data:
+        out["crc6f_description"] = (str(data.get("crc6f_description") or "").strip() or None)
+    if "crc6f_iconkey" in data:
+        out["crc6f_iconkey"] = (str(data.get("crc6f_iconkey") or "").strip()[:40] or None)
+    if creating:
+        out["crc6f_source"] = "manual"
+    when = str(data.get("crc6f_date") or "")[:10]
+    if len(when) == 10 and when[:4].isdigit():
+        out["crc6f_year"] = int(when[:4])
+    return out
+
+
+def _holiday_missing_column(err):
+    text = str(err)
+    return any(c in text for c in HOLIDAY_EXTRA_COLUMNS.split(","))
+
+
 @app.route("/api/holidays", methods=["GET"])
 def get_holidays():
     """Fetch all holidays from Dataverse"""
@@ -12583,11 +12613,14 @@ def get_holidays():
             "OData-Version": "4.0"
         }
 
-        # Fetch all records with ordering by date
-        url = f"{RESOURCE}/api/data/v9.2/{HOLIDAY_ENTITY}?$select=crc6f_date,crc6f_holidayname,crc6f_hr_holidaysid&$orderby=crc6f_date asc"
-        print(f"\u2705 Request URL: {url}")
-        
+        # Fetch all records with ordering by date. 18 plan P8: type, location, description, icon and source too;
+        # before the 018 database update those columns don't exist, so ask again for the original three.
+        base_cols = "crc6f_date,crc6f_holidayname,crc6f_hr_holidaysid"
+        url = f"{RESOURCE}/api/data/v9.2/{HOLIDAY_ENTITY}?$select={base_cols},{HOLIDAY_EXTRA_COLUMNS}&$orderby=crc6f_date asc"
         response = get_dataverse_session().get(url, headers=headers, timeout=10)
+        if response.status_code != 200:
+            url = f"{RESOURCE}/api/data/v9.2/{HOLIDAY_ENTITY}?$select={base_cols}&$orderby=crc6f_date asc"
+            response = get_dataverse_session().get(url, headers=headers, timeout=10)
         print(f"[DATA] Response status: {response.status_code}")
 
         if response.status_code != 200:
@@ -12596,7 +12629,12 @@ def get_holidays():
             return jsonify({"error": error_msg}), response.status_code
 
         data = response.json().get("value", [])
-        print(f"[OK] Fetched {len(data)} holidays from Dataverse")
+        for h in data:
+            h.setdefault("crc6f_holidaytype", "public")
+            h.setdefault("crc6f_location", "All")
+            h.setdefault("crc6f_description", None)
+            h.setdefault("crc6f_iconkey", None)
+        print(f"[OK] Fetched {len(data)} holidays")
 
         return jsonify(data), 200
 
@@ -12622,9 +12660,15 @@ def create_holiday():
             "crc6f_holidayname": data.get("crc6f_holidayname"),
         }
         _apply_holiday_rpt(new_record)
+        extra = _holiday_extra_fields(data, creating=True)
 
         print(f"[LOG] Creating holiday: {new_record}")
-        result = create_record(HOLIDAY_ENTITY, new_record)
+        try:
+            result = create_record(HOLIDAY_ENTITY, {**new_record, **extra})
+        except Exception as err:
+            if not extra or not _holiday_missing_column(err):
+                raise
+            result = create_record(HOLIDAY_ENTITY, new_record)  # before the 018 database update
         print(f"[OK] Holiday created successfully")
         print("=" * 70 + "\n")
         
@@ -12652,8 +12696,14 @@ def update_holiday(holiday_id):
             "crc6f_holidayname": data.get("crc6f_holidayname"),
         }
         _apply_holiday_rpt(update_data)
+        extra = _holiday_extra_fields(data)
 
-        success = update_record(HOLIDAY_ENTITY, holiday_id, update_data)
+        try:
+            success = update_record(HOLIDAY_ENTITY, holiday_id, {**update_data, **extra})
+        except Exception as err:
+            if not extra or not _holiday_missing_column(err):
+                raise
+            success = update_record(HOLIDAY_ENTITY, holiday_id, update_data)  # before the 018 database update
         if success:
             print(f"[OK] Holiday {holiday_id} updated successfully")
             print("=" * 70 + "\n")

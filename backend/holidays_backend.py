@@ -1,3 +1,9 @@
+"""UNUSED (18 plan P8). Nothing imports or runs this file.
+
+The live holiday routes are in unified_server.py ("HOLIDAY MANAGEMENT ROUTES", which now also return type,
+location, description and icon) and holiday_bulk.py (bulk upload). Kept only so old notes that mention it still
+resolve; change those files, not this one.
+"""
 from flask import Flask, Blueprint, jsonify, request
 from flask_cors import CORS
 from dataverse_helper import get_access_token, create_record, update_record, delete_record, get_dataverse_session

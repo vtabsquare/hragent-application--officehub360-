@@ -47,3 +47,25 @@ export async function deleteHoliday(id) {
     console.log("🗑️ Holiday deleted:", id);
   }
 }
+
+// 18 plan P8 - bulk upload. The file goes to the server in memory only; parse saves nothing.
+export async function parseHolidayUpload(file, year) {
+  const form = new FormData();
+  form.append("file", file);
+  if (year) form.append("year", String(year));
+  const res = await fetch(`${BASE_URL}/api/holidays/bulk/parse`, { method: "POST", body: form });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.success === false) throw new Error(data.error || `The file couldn't be read (${res.status}).`);
+  return data;
+}
+
+export async function commitHolidayUpload(rows, sourceType, fileName) {
+  const res = await fetch(`${BASE_URL}/api/holidays/bulk/commit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rows, source_type: sourceType, file_name: fileName }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.success === false) throw new Error(data.error || `The holidays couldn't be saved (${res.status}).`);
+  return data;
+}
