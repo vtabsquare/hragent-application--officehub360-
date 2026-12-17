@@ -3,6 +3,7 @@ from flask import Blueprint, request, jsonify, current_app
 import requests, os, re
 from dotenv import load_dotenv
 from dataverse_helper import get_access_token, get_dataverse_session, get_supabase
+import project_rules
 
 tasks_bp = Blueprint("project_tasks", __name__, url_prefix="/api")
 
@@ -150,7 +151,16 @@ def get_tasks(project_code):
                 "due_time": t.get("crc6f_duetime"),
                 "board_id": t.get("crc6f_boardid"),
                 "project_id": project_code,
-                "display_index": idx  # ✅ for 1, 2, 3 numbering
+                "display_index": idx,  # ✅ for 1, 2, 3 numbering
+                # 18 plan P6/P7
+                "assigned_date": t.get("crc6f_assigneddate"),
+                "start_date": t.get("crc6f_startdate") or t.get("crc6f_assigneddate"),
+                "completed_on": t.get("crc6f_completedon"),
+                "category": t.get("crc6f_projectcategory") or None,
+                "version_id": t.get("crc6f_versionid"),
+                "created_at": t.get("created_at") or t.get("createdon"),
+                "updated_at": t.get("updated_at") or t.get("modifiedon"),
+                "is_overdue": project_rules.is_overdue(t),
             }
             for key, column in PHASE_FIELDS.items():
                 task[key] = t.get(column) or "Open"
@@ -187,6 +197,13 @@ def add_task(project_code):
         # Resolve board identifier (accept both legacy board_name and new board_id field)
         board_identifier = body.get("board_id") or body.get("board_name")
 
+        # 18 plan P6: assignees must be active contributors; the task carries the project's category
+        try:
+            project_rules.check_assignees(project_code, body.get("assigned_to"))
+        except project_rules.RuleError as rule:
+            return jsonify(rule.body()), rule.status
+        category = project_rules.project_category(project_code)
+
         # ✅ Continue if no duplicate found
         dv_payload = {
             "crc6f_taskid": generated_id,
@@ -202,9 +219,16 @@ def add_task(project_code):
             "crc6f_duetime": body.get("due_time"),
             "crc6f_projectid": project_code,
             "crc6f_boardid": board_identifier,
+            # 18 plan P6 columns (dropped below when sql/018 hasn't been run)
+            "crc6f_projectcategory": category,
+            "crc6f_startdate": body.get("start_date") or body.get("assigned_date"),
+            "crc6f_versionid": body.get("version_id"),
         }
-        for key, column in PHASE_FIELDS.items():
-            dv_payload[column] = body.get(key) or "Open"
+        if project_rules.is_done(dv_payload.get("crc6f_taskstatus")):
+            dv_payload["crc6f_completedon"] = project_rules.task_status_payload("done")["crc6f_completedon"]
+        if category == "realtime":
+            for key, column in PHASE_FIELDS.items():
+                dv_payload[column] = body.get(key) or "Open"
 
         dv_payload = {k: v for k, v in dv_payload.items() if v not in (None, "", [])}
         url = f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_TASKS}"
@@ -220,6 +244,14 @@ def add_task(project_code):
                 if not phase_fields_saved:
                     response["warning"] = "Task created, but phase statuses were not saved because the phase columns are not installed yet."
                 return jsonify(response), 201
+
+            # 018 task columns not migrated yet: drop them and retry
+            new_cols_present = [c for c in project_rules.NEW_TASK_COLUMNS if c in dv_payload]
+            if new_cols_present and any(_is_missing_column_error(res, c) for c in new_cols_present):
+                for c in new_cols_present:
+                    dv_payload.pop(c, None)
+                current_app.logger.warning("[add_task] 018 task columns missing; retrying without them")
+                continue
 
             # Phase columns not migrated yet in this environment: drop them all and retry once
             phase_cols_present = [c for c in PHASE_FIELDS.values() if c in dv_payload]
@@ -278,8 +310,33 @@ def update_task(guid):
         }
 
         payload = {v: body[k] for k, v in allowed_fields.items() if k in body}
+        if "start_date" in body:
+            payload["crc6f_startdate"] = body.get("start_date") or None
+
+        # 18 plan P6: new assignees must be active contributors; done/reopened keeps completedon right
+        if "assigned_to" in body or "task_status" in body:
+            current = {}
+            try:
+                from dataverse_helper import get_record
+                current = get_record(ENTITY_SET_TASKS, guid) or {}
+            except Exception:
+                current = {}
+            if "assigned_to" in body and current.get("crc6f_projectid"):
+                try:
+                    project_rules.check_assignees(current.get("crc6f_projectid"), body.get("assigned_to"),
+                                                  previous=current.get("crc6f_assignedto"))
+                except project_rules.RuleError as rule:
+                    return jsonify(rule.body()), rule.status
+            if "task_status" in body:
+                payload.update(project_rules.task_status_payload(body.get("task_status"), current))
+
         url = f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_TASKS}({guid})"
         res = get_dataverse_session().patch(url, headers=hdrs, json=payload, timeout=15)
+        new_cols_present = [c for c in project_rules.NEW_TASK_COLUMNS if c in payload]
+        if res.status_code not in (200, 204) and new_cols_present and any(_is_missing_column_error(res, c) for c in new_cols_present):
+            for c in new_cols_present:
+                payload.pop(c, None)
+            res = get_dataverse_session().patch(url, headers=hdrs, json=payload, timeout=15)
 
         if res.status_code not in (200, 204):
             phase_cols_present = [c for c in PHASE_FIELDS.values() if c in payload]

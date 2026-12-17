@@ -3,6 +3,7 @@ from flask import Blueprint, request, jsonify, current_app
 import requests, os, uuid, re, traceback
 from dotenv import load_dotenv
 from dataverse_helper import get_access_token, get_dataverse_session
+import project_rules
 
 bp = Blueprint("project_contributors", __name__, url_prefix="/api")
 
@@ -345,6 +346,10 @@ def add_contributor(project_code):
         # NOTE: contributor_exists signature is (project_code, employeeId) - fix arg order
         if contributor_exists(project_code, employee_id):
             return jsonify({"success": False, "error": "Contributor with this employeeId already exists for this project"}), 400
+        try:
+            project_rules.check_can_add_contributor(employee_id)  # 18 plan P3: no inactive employees
+        except project_rules.RuleError as rule:
+            return jsonify(rule.body()), rule.status
 
         token = get_access_token()
         headers_local = {
@@ -438,11 +443,18 @@ def delete_contributor(guid):
         headers_local = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         current_app.logger.info("🗑 Delete contributor called for GUID %s", guid)
 
-        get_url = f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_contributors}({guid})?$select=crc6f_projectid"
+        get_url = f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_contributors}({guid})?$select=crc6f_projectid,crc6f_employeeid"
         gres = get_dataverse_session().get(get_url, headers=headers_local, timeout=15)
         project_id = None
         if gres.ok:
             project_id = gres.json().get("crc6f_projectid")
+            # 18 plan P6: someone with open tasks stays until the tasks are reassigned
+            emp = gres.json().get("crc6f_employeeid")
+            if project_id and emp:
+                try:
+                    project_rules.check_can_remove_contributor(project_id, emp)
+                except project_rules.RuleError as rule:
+                    return jsonify(rule.body()), rule.status
 
         del_url = f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_contributors}({guid})"
         dres = get_dataverse_session().delete(del_url, headers=headers_local, timeout=15)

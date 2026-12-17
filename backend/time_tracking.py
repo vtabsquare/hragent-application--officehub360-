@@ -1134,11 +1134,17 @@ def list_my_tasks():
         }
 
         # Fetch all tasks (could be optimized with paging if needed)
-        url = f"{RESOURCE}{DV_API}/{ENTITY_SET_TASKS}?$select=crc6f_hr_taskdetailsid,crc6f_taskid,crc6f_taskname,crc6f_taskdescription,crc6f_taskpriority,crc6f_taskstatus,crc6f_assignedto,crc6f_assigneddate,crc6f_duedate,crc6f_duetime,crc6f_projectid,crc6f_boardid"
+        base_select = "crc6f_hr_taskdetailsid,crc6f_taskid,crc6f_taskname,crc6f_taskdescription,crc6f_taskpriority,crc6f_taskstatus,crc6f_assignedto,crc6f_assigneddate,crc6f_duedate,crc6f_duetime,crc6f_projectid,crc6f_boardid"
+        url = f"{RESOURCE}{DV_API}/{ENTITY_SET_TASKS}?$select={base_select},crc6f_startdate,crc6f_completedon,crc6f_projectcategory,created_at"
         resp = get_dataverse_session().get(url, headers=headers, timeout=30)
+        if not resp.ok:  # sql/018 not run yet: read without the new columns
+            url = f"{RESOURCE}{DV_API}/{ENTITY_SET_TASKS}?$select={base_select}"
+            resp = get_dataverse_session().get(url, headers=headers, timeout=30)
         if not resp.ok:
             return jsonify({"success": False, "error": resp.text}), resp.status_code
         values = resp.json().get("value", [])
+        import project_rules
+        today_local = datetime.now().date()
 
         # Filter tasks so that all roles only see tasks assigned to them
         out = []
@@ -1160,17 +1166,30 @@ def list_my_tasks():
                 "due_time": t.get("crc6f_duetime"),
                 "project_id": t.get("crc6f_projectid"),
                 "board_id": t.get("crc6f_boardid"),
+                # 18 plan P6: both project categories, with the dates My Tasks and the calendar need
+                "category": (t.get("crc6f_projectcategory") or "").lower() or None,
+                "start_date": t.get("crc6f_startdate") or t.get("crc6f_assigneddate"),
+                "completed_on": t.get("crc6f_completedon"),
+                "created_at": t.get("created_at"),
+                "is_overdue": project_rules.is_overdue(t, today_local),
             }
 
             # Require at least one identifier; otherwise we can't safely match
             if not (uid_lc or uname_lc or uemail_lc):
                 continue
 
-            ass = (rec.get("assigned_to") or "").lower()
+            raw_ass = rec.get("assigned_to") or ""
+            ass = raw_ass.lower()
             if not ass:
                 continue
 
-            if (
+            ids_on_task = project_rules.parse_assignees(raw_ass)
+            if ids_on_task:
+                # IDs are matched exactly (EMP001 must not match EMP0012); names/emails as before
+                if (user_id and project_rules.assigned_to_matches(raw_ass, user_id)) or \
+                        (uname_lc and uname_lc in ass) or (uemail_lc and uemail_lc in ass):
+                    out.append(rec)
+            elif (
                 (uid_lc and uid_lc in ass)
                 or (uname_lc and uname_lc in ass)
                 or (uemail_lc and uemail_lc in ass)
@@ -1182,11 +1201,19 @@ def list_my_tasks():
         project_ids = list({str(r.get("project_id") or "").strip() for r in out if str(r.get("project_id") or "").strip()})
         existing_projects, project_status_by_id, inactive_projects = _fetch_projects_index(project_ids, headers)
 
+        project_info = {}
+        try:
+            from dataverse_helper import query_records as _qr
+            for p in _qr("crc6f_hr_projectheaders") or []:
+                project_info[str(p.get("crc6f_projectid") or "").strip()] = p
+        except Exception:
+            project_info = {}
+
         filtered = []
         for rec in out:
             # Filter out completed tasks FIRST before any status overrides
             task_status = str(rec.get("task_status") or "").strip().lower()
-            if task_status == "completed":
+            if task_status in ("completed", "done"):
                 continue
 
             pid = str(rec.get("project_id") or "").strip()
@@ -1206,6 +1233,13 @@ def list_my_tasks():
                     # Only override if task is not already completed (already filtered above).
                     if pid in inactive_projects or low_proj_status == "inactive":
                         rec["task_status"] = proj_status
+                # 18 plan P6: a soft-deleted project (statecode 1) hides its tasks while it is inactive
+                if pid in inactive_projects:
+                    continue
+                info = project_info.get(pid) or {}
+                rec["project_name"] = info.get("crc6f_projectname") or pid
+                if not rec.get("category"):
+                    rec["category"] = project_rules.project_category(info) if info else "realtime"
 
             # If task record is inactive, reflect it in task_status (but do not remove).
             try:
