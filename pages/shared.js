@@ -272,12 +272,28 @@ const teamRow = (emp, days, logs) => { /* BILLING_PATCHED */
         }
         return `<div class="tt-cell empty"></div>`;
     }).join('');
-    return `<div class="tt-row">${left}${total}${cells}</div>`;
+    return `<div class="tt-row" data-emp-row="${emp.id}">${left}${total}${cells}</div>`;
 };
 const nameFilter = (arr, q) => {
     const s = String(q || '').trim().toLowerCase();
     if (!s) return arr;
     return arr.filter(x => x.id.toLowerCase().includes(s) || (x.name || '').toLowerCase().includes(s));
+};
+
+// 18 plan P5: one state for the team timesheet, kept across month changes and re-renders
+const teamTimesheetState = {
+    get month() { return window.__teamTsMonth || null; },
+    set month(v) { window.__teamTsMonth = v; },
+    get search() { return window.__ttSearch || ''; },
+    set search(v) { window.__ttSearch = v; },
+    data: null, // { month, days, items, logs }
+};
+const foldText = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+/** Name, ID, email and department; case- and accent-insensitive. Filters the data, not the DOM. */
+const teamSearchFilter = (arr, q) => {
+    const s = foldText(q);
+    if (!s) return arr;
+    return arr.filter((x) => [x.id, x.name, x.email, x.department].some((f) => foldText(f).includes(s)));
 };
 const canEditTeamTimesheet = () => {
     try {
@@ -432,30 +448,61 @@ const attachTeamTsEvents = () => {
     if (next) next.onclick = () => { const d = new Date(window.__teamTsMonth || new Date()); d.setMonth(d.getMonth() + 1); window.__teamTsMonth = d; renderTeamTimesheetPage(); };
     const search = document.getElementById('tt-search');
     if (search) {
-        let id; 
-        search.addEventListener('input', (e) => { 
-            clearTimeout(id); 
+        let id;
+        search.addEventListener('input', (e) => {
+            clearTimeout(id);
             const v = e.target.value;
-            const cursorPosition = e.target.selectionStart;
-            id = setTimeout(() => { 
-                window.__ttSearch = v; 
-                renderTeamTimesheetPage().then(() => {
-                    // Restore focus and cursor position after re-render
-                    const newSearch = document.getElementById('tt-search');
-                    if (newSearch) {
-                        newSearch.focus();
-                        newSearch.setSelectionRange(cursorPosition, cursorPosition);
-                    }
-                });
-            }, 250); 
+            id = setTimeout(() => { teamTimesheetState.search = v; redrawTeamTimesheetRows(); }, 250);
+        });
+        search.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') { search.value = ''; teamTimesheetState.search = ''; redrawTeamTimesheetRows(); }
         });
     }
+    const clear = document.getElementById('tt-search-clear');
+    if (clear) clear.onclick = () => {
+        teamTimesheetState.search = '';
+        if (search) { search.value = ''; search.focus(); }
+        redrawTeamTimesheetRows();
+    };
+    wireTeamTsCells();
+};
+
+/** Re-draw only the employee rows, the count and the export data from the loaded month (no new request). */
+const redrawTeamTimesheetRows = () => {
+    const data = teamTimesheetState.data;
+    const wrapRows = document.getElementById('tt-rows');
+    if (!data || !wrapRows) return;
+    const filtered = teamSearchFilter(data.items, teamTimesheetState.search);
+    window.__teamTsExportState = { month: new Date(data.month), days: data.days, items: filtered, logs: data.logs };
+    wrapRows.innerHTML = filtered.map((emp) => teamRow(emp, data.days, data.logs)).join('')
+        || '<div class="placeholder-text" style="padding:24px;">No employees match this search</div>';
+    const q = teamTimesheetState.search.trim();
+    const count = document.getElementById('tt-search-count');
+    if (count) count.textContent = q ? `${filtered.length} of ${data.items.length}` : '';
+    const clear = document.getElementById('tt-search-clear');
+    if (clear) clear.style.visibility = q ? 'visible' : 'hidden';
+    const jump = document.getElementById('tt-jump');
+    if (jump) {
+        jump.style.display = q && filtered.length === 1 ? 'inline-flex' : 'none';
+        jump.onclick = () => {
+            const row = document.querySelector(`[data-emp-row="${CSS.escape(filtered[0]?.id || '')}"]`);
+            if (!row) return;
+            row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            row.classList.add('tt-row-highlight');
+            setTimeout(() => row.classList.remove('tt-row-highlight'), 2000);
+        };
+    }
+    wireTeamTsCells();
+};
+
+const wireTeamTsCells = () => {
     const exportBtn = document.getElementById('tt-export-excel');
     if (exportBtn) {
         exportBtn.onclick = () => exportTeamTimesheetToExcel();
     }
     if (canEditTeamTimesheet()) {
-        document.querySelectorAll('.tt-cell.worked').forEach(cell => {
+        document.querySelectorAll('.tt-cell.worked:not([data-wired])').forEach(cell => {
+            cell.setAttribute('data-wired', '1');
             cell.addEventListener('click', () => {
 
                 const empId = cell.getAttribute('data-emp');
@@ -2634,7 +2681,9 @@ export const renderTeamTimesheetPage = async () => {
         ]);
         const allItems = (all.items || []).map(e => ({
             id: (e.employee_id || '').toUpperCase(),
-            name: `${e.first_name || ''} ${e.last_name || ''}`.trim() || (e.employee_id || '')
+            name: `${e.first_name || ''} ${e.last_name || ''}`.trim() || (e.employee_id || ''),
+            email: e.email || '',
+            department: e.department || '',
         }));
         const isAdmin = isAdminUser();
         let items = allItems;
@@ -2697,20 +2746,23 @@ export const renderTeamTimesheetPage = async () => {
         console.log(`Team Timesheet - Loaded ${allLogs.length} logs`);
 
         const nav = `
-          <div style="display:flex; align-items:center; gap:10px;">
-            <button id="tt-prev" class="icon-btn"><i class="fa-solid fa-chevron-left"></i></button>
-            <div id="tt-month" style="font-weight:600;">${month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</div>
-            <button id="tt-next" class="icon-btn"><i class="fa-solid fa-chevron-right"></i></button>
+          <div class="tt-month-nav">
+            <button id="tt-prev" class="icon-btn" aria-label="Previous month" title="Previous month"><i class="fa-solid fa-chevron-left"></i></button>
+            <div id="tt-month" style="font-weight:600; min-width:140px; text-align:center;">${month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</div>
+            <button id="tt-next" class="icon-btn" aria-label="Next month" title="Next month"><i class="fa-solid fa-chevron-right"></i></button>
           </div>`;
-        const searchValue = window.__ttSearch || '';
+        const searchValue = escapeTeamTimesheetCell(teamTimesheetState.search);
         const controls = `
           <div class="tt-search-shell">
-            <div class="inline-search" style="max-width:320px; width:100%;">
+            <div class="inline-search tt-search-box" style="max-width:320px; width:100%;">
               <i class="fa-solid fa-search"></i>
-              <input id="tt-search" type="text" placeholder="Search by employee name or ID" value="${searchValue}" />
+              <input id="tt-search" type="text" placeholder="Search name, ID, email or department" value="${searchValue}" aria-label="Search employees" />
+              <button id="tt-search-clear" type="button" class="tt-search-clear" aria-label="Clear search" title="Clear" style="visibility:${searchValue ? 'visible' : 'hidden'};">&times;</button>
             </div>
-            <button id="tt-export-excel" class="btn btn-secondary" style="white-space:nowrap;">
-              <i class="fa-solid fa-file-excel"></i> Export Excel
+            <span id="tt-search-count" class="tt-search-count" aria-live="polite"></span>
+            <button id="tt-jump" type="button" class="btn btn-secondary btn-sm" style="display:none; white-space:nowrap;"><i class="fa-solid fa-location-crosshairs"></i> Jump to employee</button>
+            <button id="tt-export-excel" class="tt-excel-btn" type="button" title="Export to Excel" aria-label="Export to Excel">
+              <i class="fa-solid fa-file-excel"></i>
             </button>
           </div>`;
         const head = `
@@ -2720,7 +2772,8 @@ export const renderTeamTimesheetPage = async () => {
             ${days.map(function (d) { return '<div class="th" style="padding:10px; font-weight:600; text-align:center; border-right:1px solid #eee; color: var(--text-primary, #1f2937);">' + d.toLocaleDateString(undefined, { weekday: 'short' }) + '<br><span style="color: var(--text-secondary, #9ca3af);">' + d.toLocaleDateString(undefined, { month: 'short', day: '2-digit' }) + '</span></div>'; }).join('')}
           </div>`;
 
-        const filteredItems = nameFilter(items, window.__ttSearch || '');
+        teamTimesheetState.data = { month: new Date(month), days, items, logs: allLogs };
+        const filteredItems = teamSearchFilter(items, teamTimesheetState.search);
         window.__teamTsExportState = {
             month: new Date(month),
             days,
@@ -2731,11 +2784,23 @@ export const renderTeamTimesheetPage = async () => {
         const content = `
           <style>
             :root { --tt-blue:#1e88e5; }
-            .tt-header { background: var(--tt-blue); color:#fff; padding:14px 16px; border-radius:12px 12px 0 0; box-shadow:0 2px 6px rgba(0,0,0,0.08); display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
-            .tt-header .center { display:flex; align-items:center; justify-content:flex-start; gap:12px; }
+            .tt-header { background: var(--tt-blue); color:#fff; padding:14px 16px; border-radius:12px 12px 0 0; box-shadow:0 2px 6px rgba(0,0,0,0.08); display:grid; grid-template-columns: 1fr auto 1fr; align-items:center; gap:16px; }
+            .tt-header .tt-title { font-weight:700; font-size:15px; white-space:nowrap; }
+            .tt-header .center { display:flex; align-items:center; justify-content:center; gap:12px; }
+            .tt-month-nav { display:flex; justify-content:center; align-items:center; gap:12px; margin:0 auto; }
+            .tt-search-box { position:relative; }
+            .tt-search-clear { position:absolute; right:8px; top:50%; transform:translateY(-50%); border:0; background:transparent; font-size:18px; line-height:1; color: var(--text-muted, #9ca3af); cursor:pointer; }
+            .tt-search-count { font-size:12px; color:#fff; opacity:.9; white-space:nowrap; }
+            .tt-excel-btn { width:36px; height:36px; flex:0 0 36px; border-radius:8px; border:0; background:#1D6F42; color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:18px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,.15); }
+            .tt-excel-btn:hover { filter:brightness(1.1); }
+            .tt-row-highlight { outline:3px solid #f59e0b; outline-offset:-3px; transition: outline-color .3s; }
+            @media (max-width: 900px) {
+              .tt-header { grid-template-columns: 1fr; justify-items:stretch; }
+              .tt-header .tt-title { text-align:center; }
+            }
             .tt-header .icon-btn { background:rgba(255,255,255,0.2); color:#fff; border:none; width:36px; height:36px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; }
             .tt-header .controls { display:flex; justify-content:flex-end; align-items:center; flex:1; }
-            .tt-search-shell { width:100%; display:flex; justify-content:flex-end; }
+            .tt-search-shell { width:100%; display:flex; justify-content:flex-end; align-items:center; gap:8px; }
             .tt-header .controls .tt-search-input { 
               display:flex; 
               align-items:center; 
@@ -2812,19 +2877,19 @@ export const renderTeamTimesheetPage = async () => {
           </style>
           <div class="card" style="padding:0;">
             <div class="tt-header">
-              <div></div>
+              <div class="tt-title">My Team Timesheet</div>
               <div class="center">${nav}</div>
               <div class="controls">${controls}</div>
             </div>
             <div class="tt-wrap">
               ${head}
-              ${rows || `<div class="placeholder-text" style="padding:24px;">No employees found</div>`}
+              <div id="tt-rows">${rows || `<div class="placeholder-text" style="padding:24px;">${teamTimesheetState.search ? 'No employees match this search' : 'No employees found'}</div>`}</div>
             </div>
             <div class="tt-footnote">Approved timesheet entries alone are recorded in My Team Timesheet.</div>
           </div>
         `;
         document.getElementById('app-content').innerHTML = getPageContentHTML('My Team Timesheet', content);
-        setTimeout(() => attachTeamTsEvents(), 0);
+        setTimeout(() => { attachTeamTsEvents(); redrawTeamTimesheetRows(); }, 0);
     } catch (err) {
         console.error('Team timesheet error:', err);
         const content = `<div class="card"><p class="placeholder-text">Failed to load team timesheet.</p></div>`;
