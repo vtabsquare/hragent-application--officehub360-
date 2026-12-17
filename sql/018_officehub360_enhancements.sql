@@ -134,6 +134,13 @@ DROP TRIGGER IF EXISTS update_crc6f_hr_projectversions_updated_at ON crc6f_hr_pr
 CREATE TRIGGER update_crc6f_hr_projectversions_updated_at
   BEFORE UPDATE ON crc6f_hr_projectversions FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+-- ---------- A1b. Agents read-only role: the two new permission columns (only if that role exists) ----------
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'agents_readonly') THEN
+    GRANT SELECT (crc6f_compensatedhours, crc6f_compensationstatus) ON public.crc6f_permissions TO agents_readonly;
+  END IF;
+END $$;
+
 -- ---------- A4. Holidays (P8) ----------
 ALTER TABLE crc6f_hr_holidayses
   ADD COLUMN IF NOT EXISTS crc6f_holidaytype   VARCHAR(30) DEFAULT 'public',
