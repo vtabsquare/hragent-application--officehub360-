@@ -15,6 +15,8 @@ import {
 } from '../features/shiftLate.js';
 import { runWithSubmissionLoading } from '../utils/submissionLoading.js';
 import { exportTeamPayrollCSV } from '../features/payrollAttendance.js';
+import { holidayIconHTML, holidayTint } from '../utils/holidayIcons.js';
+import { attendancePillCode, attendancePillHTML, clearTaskCalendarCache, decorateAttendanceCalendar } from '../features/attendanceCalendar.js';
 
 /** Set isLate from first check-in vs shift (independent of P/A/HL status). */
 const applyLateFlagsToAttendanceMap = (attendanceMap, employeeId, shiftRes) => {
@@ -84,6 +86,9 @@ const canEditTeamAttendance = () => {
         return false;
     }
 };
+
+// 18 plan P9: what the My Attendance calendar drew last (for task marks and the date panel)
+let myCalendarContext = null;
 
 // Store holidays globally for the current page
 let currentMonthHolidays = [];
@@ -352,7 +357,7 @@ export const renderAttendanceTrackerPage = async (mode) => {
             <div class="attendance-legend">
                 <div class="legend-item"><span class="legend-code legend-code-p">P</span><span>Present</span></div>
                 <div class="legend-item"><span class="legend-code legend-code-a">A</span><span>Absent</span></div>
-                <div class="legend-item"><span class="legend-code legend-code-hl">HL</span><span>Half day / Holiday</span></div>
+                <div class="legend-item"><span class="legend-code legend-code-hl">HL</span><span>HL – Half Leave</span></div>
                 <div class="legend-item"><span class="legend-code legend-code-cl">CL</span><span>Casual leave</span></div>
                 <div class="legend-item"><span class="legend-code legend-code-sl">SL</span><span>Sick leave</span></div>
                 <div class="legend-item"><span class="legend-code legend-code-co">CO</span><span>Comp off</span></div>
@@ -380,6 +385,13 @@ export const renderAttendanceTrackerPage = async (mode) => {
 
         const mapShiftStart = myAttendance.shiftStart || '09:00';
         const mapGrace = myAttendance.graceMinutes || 15;
+        // 18 plan P9: holiday rows by date, for the cell tint/icon and the side panel
+        const holidaysByIso = new Map();
+        currentMonthHolidays.forEach((h) => {
+            const iso = String(h.crc6f_date || '').slice(0, 10);
+            if (iso && !holidaysByIso.has(iso)) holidaysByIso.set(iso, { row: h, tint: holidayTint(h) });
+        });
+        myCalendarContext = { holidaysByIso, attendance: myAttendance, year, month };
 
         for (let i = 1; i <= daysInMonth; i++) {
             const rawDay = myAttendance[i];
@@ -395,10 +407,15 @@ export const renderAttendanceTrackerPage = async (mode) => {
             const isWeeklyOff = isWeeklyOffDate(year, month, i, myWorkWeek);
             const statusHTML = getStatusCellHTML(dayData, isHoliday, isWeeklyOff);
 
+            const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
+            const holiday = holidaysByIso.get(iso);
+            const holidayName = String(holiday?.row?.crc6f_holidayname || '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+            const showPill = !(isWeeklyOff && statusHTML.includes('status-do'));
             calendarCells.push(`
-                <div class="calendar-day ${isSelected ? 'selected' : ''}" data-day="${i}">
-                    <div class="day-header">${i}</div>
+                <div class="calendar-day ${isSelected ? 'selected' : ''} ${holiday ? 'has-holiday' : ''}" data-day="${i}" data-iso="${iso}"${holiday ? ` style="--hol-tint:${holiday.tint}"` : ''}>
+                    <div class="day-header">${i}${showPill ? attendancePillHTML(attendancePillCode(dayData)) : ''}</div>
                     <div class="day-content">${statusHTML || '&nbsp;'}</div>
+                    ${holiday ? `<div class="cal-holiday" title="${holidayName}">${holidayIconHTML(holiday.row, 'cal-holiday-icon')}<span>${holidayName}</span></div>` : ''}
                 </div>
             `);
         }
@@ -568,7 +585,7 @@ export const renderAttendanceTrackerPage = async (mode) => {
             <div class="attendance-legend">
                 <div class="legend-item"><span class="legend-code legend-code-p">P</span><span>Present</span></div>
                 <div class="legend-item"><span class="legend-code legend-code-a">A</span><span>Absent</span></div>
-                <div class="legend-item"><span class="legend-code legend-code-hl">HL</span><span>Half day / Holiday</span></div>
+                <div class="legend-item"><span class="legend-code legend-code-hl">HL</span><span>HL – Half Leave</span></div>
                 <div class="legend-item"><span class="legend-code legend-code-cl">CL</span><span>Casual leave</span></div>
                 <div class="legend-item"><span class="legend-code legend-code-sl">SL</span><span>Sick leave</span></div>
                 <div class="legend-item"><span class="legend-code legend-code-co">CO</span><span>Comp off</span></div>
@@ -670,6 +687,7 @@ export const renderAttendanceTrackerPage = async (mode) => {
             const uid = String(state.user?.id || '').toUpperCase();
             const m = date.getMonth() + 1;
             invalidateAttendanceCache(uid, year, m);
+            clearTaskCalendarCache();
             await renderMyAttendancePage();
         });
     }
@@ -685,6 +703,18 @@ export const renderAttendanceTrackerPage = async (mode) => {
 
     // Load and display holidays for current month
     loadHolidaysForMonth(date.getMonth(), year);
+
+    // 18 plan P9: task marks + date side panel on My Attendance
+    if (mode === 'my' && myCalendarContext) {
+        decorateAttendanceCalendar({
+            grid: document.querySelector('.my-attendance-grid'),
+            employeeId: String(state.user?.id || '').toUpperCase(),
+            year,
+            month: date.getMonth(),
+            attendance: myCalendarContext.attendance,
+            holidaysByIso: myCalendarContext.holidaysByIso,
+        });
+    }
 
     // Set up export button listener
     const exportBtn = document.getElementById('export-attendance-btn');
@@ -956,9 +986,9 @@ async function loadHolidaysForMonth(month, year) {
                             <span class="holiday-day">${dayNum}</span>
                             <span class="holiday-weekday">${dayName}</span>
                         </div>
-                        <div class="holiday-name">
-                            <i class="fa-solid fa-umbrella-beach holiday-beach-icon"></i>
-                            ${h.crc6f_holidayname}
+                        <div class="holiday-name" style="--hol-tint:${holidayTint(h)}" title="${String(h.crc6f_description || h.crc6f_holidayname || '').replace(/"/g, '&quot;')}">
+                            ${holidayIconHTML(h)}
+                            ${String(h.crc6f_holidayname || '').replace(/</g, '&lt;')}
                         </div>
                     </div>
                 `;
