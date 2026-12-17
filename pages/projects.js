@@ -4883,9 +4883,9 @@ function renderDateRail() {
       const label = dateRailLabels(r.iso);
       return `
       <button class="vt-date ${r.iso === workspaceState.dateKey ? "on" : ""}" data-key="${r.iso}" title="Tasks created or updated on ${label.main}">
-        <span class="vt-date-main">${label.main}${r.iso === today ? '<span class="vt-today">Today</span>' : ""}</span>
+        <span class="vt-date-main">${label.main}</span>
         ${r.newCount ? `<span class="vt-new">+${r.newCount} new</span>` : `<span class="vt-quiet">${r.total ? `${r.total} updated` : "—"}</span>`}
-        <span class="vt-date-sub">${label.sub}</span>
+        <span class="vt-date-sub">${label.sub}${r.iso === today ? '<span class="vt-today">Today</span>' : ""}</span>
       </button>`;
     })
     .join("")}</div>`;
@@ -5130,7 +5130,7 @@ function renderInternalBlock(group, tasks, showTitle, canManageTasks) {
         <td>${i + 1}</td>
         <td class="vt-task-cell"><div class="vt-task-name" title="${name}">${name}</div><div class="vt-task-meta">${escapeHtml(t.task_id || "")}</div></td>
         <td class="vt-task-meta" style="max-width:200px" title="${escapeHtml(ownerNames(t.assigned_to))}">${escapeHtml(ownerNames(t.assigned_to)) || "—"}</td>
-        <td class="${t.is_overdue ? "vt-overdue" : ""}">${due}</td>
+        <td class="${t.is_overdue ? "vt-overdue" : ""}" style="white-space:nowrap">${due}</td>
         <td>${prioChip(t)}</td>
         <td>${canManageTasks
           ? `<select class="pw-phase-select vt-status-select ${phasePillClass(statusBucket(t.task_status) === "done" ? "Done" : statusBucket(t.task_status) === "progress" ? "In Progress" : statusBucket(t.task_status) === "blocked" ? "Pending" : "Open")}" data-guid="${t.guid}" data-prev="${escapeHtml(t.task_status || "New")}" aria-label="Status">
@@ -5399,7 +5399,9 @@ function showVersionModal(projectId, versionOrGuid = null) {
 
   renderModal(isEdit ? "Edit Version" : "New Version", formHtml, "vr-save");
 
-  document.getElementById("vr-save").onclick = async () => {
+  // a submit handler (not a click on the submit button) so the form never reloads the page
+  document.getElementById("modal-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
     const payload = {
       board_name: document.getElementById("vr-name").value.trim(),
       board_description: document.getElementById("vr-desc").value.trim(),
@@ -5441,7 +5443,7 @@ function showVersionModal(projectId, versionOrGuid = null) {
       console.error("Error saving version:", err);
       alert("⚠️ Server error saving version.");
     }
-  };
+  });
 }
 
 function openWorkspaceTaskForm(projectId, boardId, boardName) {
@@ -5713,7 +5715,7 @@ async function renderProjectsWorkspace(selectedId) {
       <div class="proj-workspace">
         <div class="pw-col pw-projects">
           <div class="pw-col-head">
-            <h3><i class="fa-solid fa-layer-group" style="color:#4f46e5"></i> <span class="vt-label">${isInternal ? "Work categories" : "Projects"}</span></h3>
+            <h3><i class="fa-solid fa-layer-group" style="color:#4f46e5"></i> <span class="vt-label">${isInternal ? "Categories" : "Projects"}</span></h3>
             ${canManage ? `<button id="pw-add-project" class="pw-link-btn" type="button"><i class="fa-solid fa-plus"></i> New</button>` : ""}
             <button class="vt-collapse" type="button" title="Collapse or expand the side panels ( [ )" aria-label="Collapse or expand the side panels"><i class="fa-solid ${chevron}"></i></button>
           </div>
