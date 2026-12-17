@@ -492,7 +492,7 @@ def add_board(project_code):
             res = get_dataverse_session().post(url, headers=hdr, json=payload, timeout=15)
 
         if res.status_code in (200, 201, 204):
-            return jsonify({"success": True, "message": "Board added", "update_date_saved": update_date_saved}), 201
+            return jsonify({"success": True, "message": "Board added", "board_id": board_id, "update_date_saved": update_date_saved}), 201
         else:
             return jsonify({"success": False, "error": res.text}), 400
 

@@ -6,6 +6,25 @@ import { apiBase } from "../config.js";
 import { getUserAccessContext } from "../utils/accessControl.js";
 import { listAllEmployees, isActiveEmployee } from "../features/employeeApi.js";
 import { isEnabled } from "../features/featureFlags.js";
+import {
+  CATEGORIES,
+  SECTION_LABELS,
+  STATUS_BUCKET_LABELS,
+  buildDateRail,
+  computeKpis,
+  dateRailLabels,
+  isTaskDone,
+  matchesSearch,
+  priorityInfo,
+  projectCategory,
+  projectColor,
+  readPref,
+  shortTitle,
+  statusBucket,
+  taskTouchedOn,
+  writePref,
+} from "../features/projectsVtab.js";
+import "../features/projectsVtab.css";
 
 // // ROLE CHECKER
 // function getUserRole() {
@@ -1091,6 +1110,7 @@ async function fetchProjects() {
       end: r.crc6f_enddate || ".",
       description: r.crc6f_projectdescription || "",
       manager: r.crc6f_manager || "",
+      category: String(r.crc6f_projectcategory || "realtime").toLowerCase() === "internal" ? "internal" : "realtime",
     }));
     // persist to localStorage so details page can read it
     const lsItems = projectsCache.map((p) => ({
@@ -1137,6 +1157,18 @@ function projectFormHTML(p = {}) {
             <i class="fa-solid fa-diagram-project"></i>
             <input class="input-control" id="pj-name" type="text" value="${p.name || ""}">
           </div>
+        </div>
+
+        <div class="form-field with-icon">
+          <label class="form-label" for="pj-category">Category</label>
+          <div class="input-wrapper">
+            <i class="fa-solid fa-shapes"></i>
+            <select class="input-control" id="pj-category" data-initial="${p.category || "realtime"}">
+              <option value="realtime" ${p.category !== "internal" ? "selected" : ""}>Real-Time project (versions &amp; phases)</option>
+              <option value="internal" ${p.category === "internal" ? "selected" : ""}>Internal work (category, no versions)</option>
+            </select>
+          </div>
+          ${p._recordId ? '<small class="form-section-copy">The category can only change while the project has no tasks.</small>' : ""}
         </div>
 
         <div class="form-field with-icon" ${isEnabled("CLIENTS_SECTION") ? "" : 'style="display:none" data-hidden-by-flag="CLIENTS_SECTION"'}>
@@ -1361,6 +1393,11 @@ async function handleSaveProject(p) {
   }
 
   payload.crc6f_projectstatus = normalizeProjectStatus(payload.crc6f_projectstatus);
+  const categoryEl = document.getElementById("pj-category");
+  const category = categoryEl?.value === "internal" ? "internal" : "realtime";
+  if (!p || !p._recordId || category !== (categoryEl?.dataset.initial || "realtime")) {
+    payload.crc6f_projectcategory = category;
+  }
 
   if (!p || !p._recordId) {
     // create
@@ -1384,7 +1421,9 @@ async function handleSaveProject(p) {
   closeModal();
   await fetchProjects();
   workspaceState.projectFilter = payload.crc6f_projectstatus === "Active" ? "Active" : "Inactive";
-  workspaceState.projectId = payload.crc6f_projectid || workspaceState.projectId;
+  workspaceState.category = category;
+  writePref("category", category);
+  workspaceState.projectId = payload.crc6f_projectid || p?.id || workspaceState.projectId;
   await renderProjectsWorkspace(workspaceState.projectId);
 }
 
@@ -4496,7 +4535,14 @@ async function openTaskDetailsPage(projectId, taskId) {
 // Projects workspace: Projects → Dates → Versions & tasks (3-pane redesign)
 // ==========================================================================
 
-const workspaceState = { projectId: null, dateKey: null, projectFilter: "Active" };
+const workspaceState = {
+  projectId: null,
+  dateKey: null,
+  projectFilter: "Active",
+  category: readPref("category", "realtime") === "internal" ? "internal" : "realtime",
+  search: "",
+};
+const projectTaskCounts = new Map();
 let lastWorkspaceBoards = [];
 
 const PW_STYLES = `
@@ -4622,25 +4668,51 @@ const phasePillClass = (v) => {
   return "pw-pill-open";
 };
 
+// ==========================
+// 18 plan P7 - VTAB Tracker workspace (Projects -> Dates -> Versions & tasks)
+// ==========================
+let workspaceData = null; // { projectId, category, boards, versions, tasks, tasksByVersion, sectionsSaved }
+let vtabKeysWired = false;
+
+const todayIsoLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+const ownerNames = (assignedTo) =>
+  String(assignedTo || "")
+    .split(",")
+    .map((part) => part.split(":").slice(1).join(":").trim() || part.trim())
+    .filter(Boolean)
+    .join(", ");
+
+function categoryProjects(category = workspaceState.category) {
+  return projectsCache.filter((p) => projectCategory(p) === category);
+}
+
 function renderProjectRows(selectedId, canManage) {
-  const visibleProjects = projectsCache.filter((p) => {
+  const visibleProjects = categoryProjects().filter((p) => {
     const active = normalizeProjectStatus(p.status) === "Active";
     return workspaceState.projectFilter === "Active" ? active : !active;
   });
   if (!visibleProjects.length) {
-    return `<div class="pw-empty-state">${workspaceState.projectFilter === "Active" ? "No active projects." : "No inactive projects."}</div>`;
+    const what = workspaceState.category === "internal" ? "work categories" : "projects";
+    return `<div class="pw-empty-state">${workspaceState.projectFilter === "Active" ? `No active ${what}.` : `No inactive ${what}.`}</div>`;
   }
   return visibleProjects
     .map((p) => {
       const status = normalizeProjectStatus(p.status);
+      const name = escapeHtml(p.name || "");
+      const count = projectTaskCounts.get(p.id);
       return `
-      <div class="pw-project-row ${p.id === selectedId ? "selected" : ""}" data-id="${p.id}">
+      <div class="pw-project-row ${p.id === selectedId ? "selected" : ""}" data-id="${escapeHtml(p.id)}" style="--vt-proj-color:${projectColor(p.id)}">
         <div class="pw-project-row-main">
           <span class="pw-dot ${projectStatusClass(status)}"></span>
           <div class="pw-project-row-text">
-            <div class="pw-project-name" title="${p.name || ""}">${p.name || ""}</div>
-            <div class="pw-project-meta" title="${p.client || ""}">${p.client || ""}</div>
+            <div class="pw-project-name" title="${name}">${name}</div>
+            <div class="pw-project-meta" title="${escapeHtml(p.manager || p.id)}">${escapeHtml(p.manager || p.id)}</div>
           </div>
+          ${count === undefined ? "" : `<span class="vt-count" title="${count} ${count === 1 ? "task" : "tasks"}">${count}</span>`}
         </div>
         ${canManage
           ? `<div class="pw-project-row-actions">
@@ -4656,10 +4728,11 @@ function renderProjectRows(selectedId, canManage) {
 }
 
 function wireProjectRows(canManage) {
-  document.querySelectorAll(".pw-project-row").forEach((row) => {
+  document.querySelectorAll(".pw-project-row, .vt-strip-dot[data-id]").forEach((row) => {
     row.addEventListener("click", (e) => {
       if (e.target.closest(".pw-project-row-actions")) return;
       const id = row.getAttribute("data-id");
+      document.querySelector(".vtab")?.classList.remove("drawer-open");
       if (id === workspaceState.projectId) return;
       workspaceState.dateKey = null;
       renderProjectsWorkspace(id);
@@ -4696,158 +4769,414 @@ function wireProjectRows(canManage) {
         await fetchProjects();
         await renderProjectsWorkspace(workspaceState.projectId);
       } catch (err) {
-        alert(err?.message || "Failed to update project status");
+        showToast(err?.message || "Failed to update project status", "error");
       }
     })
   );
 }
 
-async function loadWorkspaceDates(projectId, canManage, canCreateBoards, canManageTasks) {
+/** Loads boards, their sections and every task of the project once, then draws the date rail and main card. */
+async function loadWorkspaceDates(projectId) {
   const datesList = document.getElementById("pw-dates-list");
   const mainBody = document.getElementById("pw-main-body");
   if (!datesList || !mainBody) return;
   datesList.innerHTML = `<div class="placeholder-text">Loading…</div>`;
   mainBody.innerHTML = `<div class="placeholder-text">Loading…</div>`;
 
-  let boards = [];
-  try {
-    const res = await fetch(`${API_ROOT}/api/projects/${encodeURIComponent(projectId)}/boards`);
-    const data = await res.json();
-    if (res.ok && data.success) boards = data.boards || [];
-  } catch (err) {
-    console.error("Failed to load versions", err);
-  }
+  const project = projectsCache.find((p) => p.id === projectId) || {};
+  const category = projectCategory(project);
+  const getJson = async (url) => {
+    try {
+      const res = await fetch(url);
+      const data = await res.json().catch(() => ({}));
+      return res.ok && data.success !== false ? data : null;
+    } catch (err) {
+      console.error("Projects workspace load failed:", url, err);
+      return null;
+    }
+  };
+  const [boardsData, versionsData, tasksResult] = await Promise.all([
+    getJson(`${API_ROOT}/api/projects/${encodeURIComponent(projectId)}/boards`),
+    category === "realtime" ? getJson(`${API_ROOT}/api/projects/${encodeURIComponent(projectId)}/versions`) : Promise.resolve(null),
+    fetchProjectTasks(projectId),
+  ]);
+  if (workspaceState.projectId !== projectId) return; // the user moved on while this loaded
+
+  const boards = boardsData?.boards || [];
   lastWorkspaceBoards = boards;
+  const tasks = Array.isArray(tasksResult) ? tasksResult : [];
+  projectTaskCounts.set(projectId, tasks.length);
+  const countBadge = document.querySelector(`.pw-project-row[data-id="${CSS.escape(projectId)}"] .pw-project-row-main`);
+  if (countBadge && !countBadge.querySelector(".vt-count")) {
+    countBadge.insertAdjacentHTML("beforeend", `<span class="vt-count">${tasks.length}</span>`);
+  }
 
-  const boardTaskEntries = await Promise.all(
-    boards.map(async (board) => {
-      const result = await fetchProjectTasks(projectId, board.board_id);
-      return [board.board_id, Array.isArray(result) ? result : []];
-    })
-  );
-  const tasksByBoard = new Map(boardTaskEntries);
-
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const buckets = new Map();
-  boards.forEach((b) => {
-    const key = b.update_date || "unscheduled";
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push(b);
+  // versions = boards + section (current / next / closed)
+  const sectionById = new Map((versionsData?.versions || []).map((v) => [v.version_id, v]));
+  let versions = boards.map((b) => {
+    const meta = sectionById.get(b.board_id) || {};
+    return { ...b, version_id: b.board_id, name: b.board_name || b.board_id, section_type: meta.section_type || null, sort_order: meta.sort_order || 0 };
   });
-  const dateKeys = Array.from(buckets.keys())
-    .filter((k) => k !== "unscheduled")
-    .sort((a, b) => b.localeCompare(a));
-  if (buckets.has("unscheduled")) dateKeys.push("unscheduled");
+  if (versions.length && !versions.some((v) => v.section_type === "current")) {
+    const newest = [...versions].sort((a, b) => String(b.update_date || "").localeCompare(String(a.update_date || "")))[0];
+    newest.section_type = "current";
+  }
+  versions.forEach((v) => {
+    v.section_type = v.section_type || "next";
+  });
+  const order = { current: 0, next: 1, closed: 2 };
+  versions = versions.sort((a, b) => order[a.section_type] - order[b.section_type] || a.sort_order - b.sort_order || String(b.update_date || "").localeCompare(String(a.update_date || "")));
 
-  if (!workspaceState.dateKey || !buckets.has(workspaceState.dateKey)) {
-    workspaceState.dateKey = dateKeys[0] || null;
+  const tasksByVersion = new Map(versions.map((v) => [v.version_id, []]));
+  const loose = [];
+  tasks.forEach((t) => {
+    const key = t.board_id || t.version_id;
+    if (tasksByVersion.has(key)) tasksByVersion.get(key).push(t);
+    else loose.push(t);
+  });
+  if (loose.length) {
+    versions.push({ version_id: "__none__", name: "Not in a version", section_type: "next", board_id: "", guid: "", loose: true });
+    tasksByVersion.set("__none__", loose);
   }
 
-  if (!dateKeys.length) {
-    datesList.innerHTML = `<div class="placeholder-text">No versions yet.</div>`;
-    mainBody.innerHTML = `<div class="placeholder-text">Create a date / version to start adding tasks.</div>`;
-  } else {
-    datesList.innerHTML = dateKeys
-      .map((key) => {
-        const newCount = key === "unscheduled" ? 0 : buckets.get(key).reduce((sum, b) => {
-          const tasks = tasksByBoard.get(b.board_id) || [];
-          return sum + tasks.filter((task) => String(task.assigned_date || "").slice(0, 10) === key).length;
-        }, 0);
-        const taskCount = buckets.get(key).reduce((sum, b) => sum + (tasksByBoard.get(b.board_id)?.length || Number(b.no_of_tasks) || 0), 0);
-        const label = key === "unscheduled" ? "Unscheduled" : fmtDateLabel(key);
-        const isToday = key === todayIso;
-        return `
-        <button class="pw-date-row ${key === workspaceState.dateKey ? "selected" : ""}" data-key="${key}">
-          <span class="pw-date-label">${label}${isToday ? '<span class="pw-today-tag">Today</span>' : ""}</span>
-          <span class="pw-date-badge ${newCount ? "has-new" : ""}">${newCount ? `+${newCount} new` : `${taskCount} ${taskCount === 1 ? "task" : "tasks"}`}</span>
-        </button>`;
-      })
-      .join("");
+  workspaceData = {
+    projectId,
+    project,
+    category,
+    boards,
+    versions,
+    tasks,
+    tasksByVersion,
+    sectionsSaved: versionsData ? versionsData.sections_saved !== false : false,
+    tasksFailed: !Array.isArray(tasksResult),
+  };
 
-    document.querySelectorAll(".pw-date-row").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        workspaceState.dateKey = btn.getAttribute("data-key");
-        document.querySelectorAll(".pw-date-row").forEach((b) => b.classList.toggle("selected", b === btn));
-        renderWorkspaceMain(projectId, buckets.get(workspaceState.dateKey) || [], tasksByBoard, canManage, canManageTasks);
-      });
-    });
-
-    await renderWorkspaceMain(projectId, buckets.get(workspaceState.dateKey) || [], tasksByBoard, canManage, canManageTasks);
+  const boardToggle = document.querySelector(".vt-toggle a");
+  const currentVersion = versions.find((v) => v.section_type === "current" && !v.loose);
+  if (boardToggle && currentVersion) {
+    boardToggle.href = `#/time-projects?id=${encodeURIComponent(projectId)}&tab=crm&board=${encodeURIComponent(currentVersion.board_id)}&boardName=${encodeURIComponent(currentVersion.name || "")}`;
   }
+
+  renderDateRail();
+  renderWorkspaceMain();
 
   const addDateBtn = document.getElementById("pw-add-date");
   if (addDateBtn) addDateBtn.onclick = () => showVersionModal(projectId);
 }
 
-async function renderWorkspaceMain(projectId, versions, tasksByBoard, canManage, canManageTasks) {
-  const mainBody = document.getElementById("pw-main-body");
-  if (!mainBody) return;
-  if (!versions.length) {
-    mainBody.innerHTML = `<div class="placeholder-text">No versions on this date.</div>`;
-    return;
+function renderDateRail() {
+  const datesList = document.getElementById("pw-dates-list");
+  const strip = document.getElementById("vt-date-strip");
+  if (!datesList || !workspaceData) return;
+  const today = todayIsoLocal();
+  const rail = buildDateRail(workspaceData.tasks, workspaceData.boards, today);
+  if (workspaceState.dateKey && !rail.some((r) => r.iso === workspaceState.dateKey)) workspaceState.dateKey = null;
+
+  const allRow = `
+    <button class="vt-date ${workspaceState.dateKey ? "" : "on"}" data-key="">
+      <span class="vt-date-main">All dates</span>
+      <span class="vt-quiet">${workspaceData.tasks.length} ${workspaceData.tasks.length === 1 ? "task" : "tasks"}</span>
+      <span class="vt-date-sub">Every version and task</span>
+    </button>`;
+  datesList.innerHTML = `<div class="vt-dates">${allRow}${rail
+    .map((r) => {
+      const label = dateRailLabels(r.iso);
+      return `
+      <button class="vt-date ${r.iso === workspaceState.dateKey ? "on" : ""}" data-key="${r.iso}" title="Tasks created or updated on ${label.main}">
+        <span class="vt-date-main">${label.main}${r.iso === today ? '<span class="vt-today">Today</span>' : ""}</span>
+        ${r.newCount ? `<span class="vt-new">+${r.newCount} new</span>` : `<span class="vt-quiet">${r.total ? `${r.total} updated` : "—"}</span>`}
+        <span class="vt-date-sub">${label.sub}</span>
+      </button>`;
+    })
+    .join("")}</div>`;
+  if (strip) {
+    strip.innerHTML = rail
+      .slice(0, 12)
+      .map((r) => `<button class="vt-strip-dot ${r.iso === workspaceState.dateKey ? "on" : ""}" data-key="${r.iso}" title="${dateRailLabels(r.iso).main}">${Number(r.iso.slice(8))}</button>`)
+      .join("");
   }
-  mainBody.innerHTML = `<div class="placeholder-text">Loading tasks…</div>`;
-
-  const blocks = versions.map((v) => renderVersionBlock(v, tasksByBoard.get(v.board_id) || [], canManage, canManageTasks));
-
-  mainBody.innerHTML = blocks.join("");
-  wireVersionBlocks(projectId, canManage, canManageTasks);
+  document.querySelectorAll(".vt-date, #vt-date-strip .vt-strip-dot").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-key") || null;
+      workspaceState.dateKey = workspaceState.dateKey === key && key ? null : key;
+      renderDateRail();
+      renderWorkspaceMain();
+    });
+  });
 }
 
-function renderVersionBlock(version, tasks, canManage, canManageTasks) {
-  const status = normalizeProjectStatus(version.status || "Active");
+function kpiHTML(kpis, category) {
+  const { release, pipeline, mix, priorities, nextQueue, scopeCount } = kpis;
+  const pctOf = (n) => (scopeCount ? Math.round((n / scopeCount) * 100) : 0);
+  const ring = `
+    <div class="vt-kpi">
+      <div class="vt-kpi-title">${category === "internal" ? "Completion" : "Active release"}</div>
+      <div class="vt-ring-wrap">
+        <div class="vt-ring" style="--pct:${release.pct}"><span>${release.pct}%</span></div>
+        <div class="vt-ring-text">
+          <strong title="${escapeHtml(release.name)}">${escapeHtml(category === "internal" ? "All tasks" : release.name || "No current version")}</strong>
+          ${release.done} of ${release.total} done
+        </div>
+      </div>
+    </div>`;
+  const middle =
+    category === "internal"
+      ? `
+    <div class="vt-kpi">
+      <div class="vt-kpi-title">Status mix</div>
+      <div class="vt-stack">${["todo", "progress", "done", "blocked"].map((k) => `<i class="vt-c-${k}" style="width:${pctOf(mix[k])}%" title="${STATUS_BUCKET_LABELS[k]}: ${mix[k]}"></i>`).join("")}</div>
+      <div class="vt-legend">${["todo", "progress", "done", "blocked"].map((k) => `<span><b class="vt-c-${k}"></b>${STATUS_BUCKET_LABELS[k]} ${mix[k]}</span>`).join("")}</div>
+    </div>`
+      : `
+    <div class="vt-kpi">
+      <div class="vt-kpi-title">Pipeline velocity</div>
+      <div class="vt-bars">${pipeline.map((p) => `<div class="vt-bar-row"><span>${p.label}</span><span class="vt-bar"><i style="width:${p.pct}%"></i></span><strong>${p.pct}%</strong></div>`).join("")}</div>
+    </div>`;
+  const pulse = `
+    <div class="vt-kpi">
+      <div class="vt-kpi-title">Priority &amp; pulse</div>
+      <div class="vt-stack">${["p1", "p2", "p3"].map((k) => `<i class="vt-c-${k}" style="width:${pctOf(priorities[k])}%" title="${k.toUpperCase()}: ${priorities[k]}"></i>`).join("")}</div>
+      <div class="vt-legend">${["p1", "p2", "p3"].map((k) => `<span><b class="vt-c-${k}"></b>${k.toUpperCase()} ${priorities[k]}</span>`).join("")}</div>
+      ${category === "internal" ? "" : `<div class="vt-queue">Next release queue: <strong>${nextQueue}</strong> planned</div>`}
+    </div>`;
+  return `<div class="vt-kpis">${ring}${middle}${pulse}</div>`;
+}
+
+function renderWorkspaceMain() {
+  const mainBody = document.getElementById("pw-main-body");
+  if (!mainBody || !workspaceData) return;
+  const { project, category, versions, tasksByVersion, tasks } = workspaceData;
+  const { canManage, canManageTasks, canCreateBoards } = getProjectAccess();
+  const dateKey = workspaceState.dateKey;
+  const query = workspaceState.search;
+  const filtering = Boolean(dateKey || String(query || "").trim());
+  const kpis = computeKpis({ category, versions, tasksByVersion, phases: PHASE_KEYS });
+  const datePill = dateKey ? dateRailLabels(dateKey).main : "All dates";
+
+  const header = `
+    <div class="vt-header">
+      <div class="vt-header-top">
+        <div style="min-width:0">
+          <h2 title="${escapeHtml(project.name)}">${escapeHtml(project.name || project.id)}</h2>
+          <div class="vt-header-sub">
+            <span class="vt-pill">${category === "internal" ? "Internal work" : "Real-time project"}</span>
+            ${project.manager ? `<span><i class="fa-solid fa-user-tie"></i> ${escapeHtml(project.manager)}</span>` : ""}
+            <span class="vt-pill"><i class="fa-regular fa-calendar"></i> ${datePill}</span>
+            <span>${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}${category === "realtime" ? ` · ${workspaceData.boards.length} ${workspaceData.boards.length === 1 ? "version" : "versions"}` : ""}</span>
+          </div>
+        </div>
+        <div class="vt-header-actions">
+          <a class="vt-btn" href="#/time-projects?id=${encodeURIComponent(project.id)}&tab=contributors"><i class="fa-solid fa-users"></i> Contributors</a>
+          <a class="vt-btn" href="#/time-projects?id=${encodeURIComponent(project.id)}&tab=details"><i class="fa-solid fa-chart-simple"></i> Insights</a>
+          ${category === "realtime" && canCreateBoards ? '<button class="vt-btn" id="vt-add-version" type="button"><i class="fa-solid fa-code-branch"></i> Version</button>' : ""}
+          ${canManageTasks ? '<button class="vt-btn primary" id="vt-add-task" type="button"><i class="fa-solid fa-plus"></i> New Task</button>' : ""}
+        </div>
+      </div>
+      ${kpiHTML(kpis, category)}
+    </div>`;
+
+  const notices = [];
+  if (workspaceData.tasksFailed) notices.push("Tasks could not be loaded. Use Refresh to try again.");
+  if (category === "realtime" && versions.length && !workspaceData.sectionsSaved) {
+    notices.push("Version sections are shown from version dates. Promoting a version needs the 018 database update.");
+  }
+
+  const filterTasks = (list, versionName) => list.filter((t) => taskTouchedOn(t, dateKey) && matchesSearch(t, versionName, query));
+  let body = "";
+  if (category === "internal") {
+    const groups = versions.length ? versions : [{ version_id: "__all__", name: "" }];
+    const map = versions.length ? tasksByVersion : new Map([["__all__", tasks]]);
+    const cards = groups
+      .map((v) => {
+        const rows = filterTasks(map.get(v.version_id) || [], v.name);
+        if (filtering && !rows.length) return "";
+        return renderInternalBlock(v, rows, groups.length > 1, canManageTasks);
+      })
+      .filter(Boolean);
+    body = cards.length ? cards.join("") : `<div class="vt-empty">${filtering ? "No tasks match this date or search." : "No tasks yet. Use New Task to add one."}</div>`;
+  } else if (!versions.length) {
+    body = `<div class="vt-empty">No versions yet.${canCreateBoards ? " Create a version to start adding tasks." : ""}</div>`;
+  } else {
+    const sections = ["current", "next", "closed"];
+    const parts = [];
+    sections.forEach((sec) => {
+      const cards = versions
+        .filter((v) => v.section_type === sec)
+        .map((v) => {
+          const rows = filterTasks(tasksByVersion.get(v.version_id) || [], v.name);
+          if (filtering && !rows.length) return "";
+          return renderVersionBlock(v, rows, tasksByVersion.get(v.version_id) || [], canManage, canManageTasks);
+        })
+        .filter(Boolean);
+      if (cards.length) parts.push(`<div class="vt-section-title">${SECTION_LABELS[sec]}</div>${cards.join("")}`);
+    });
+    body = parts.length ? parts.join("") : `<div class="vt-empty">No tasks match this date or search.</div>`;
+  }
+
+  mainBody.innerHTML = `<div class="vt-main-scroll">${header}${notices.map((n) => `<div class="vt-notice">${n}</div>`).join("")}${body}</div>`;
+  wireVersionBlocks(workspaceData.projectId, canManage, canManageTasks);
+  document.getElementById("vt-add-version")?.addEventListener("click", () => showVersionModal(workspaceData.projectId));
+  document.getElementById("vt-add-task")?.addEventListener("click", () => {
+    const current = versions.find((v) => v.section_type === "current" && !v.loose) || versions.find((v) => !v.loose);
+    openWorkspaceTaskForm(workspaceData.projectId, current?.board_id || "", current?.name || "");
+  });
+}
+
+function taskNameCell(t) {
+  const name = escapeHtml(t.task_name || "");
+  const due = t.due_date ? fmtDateLabel(String(t.due_date).slice(0, 10)) : "";
+  return `
+    <td class="vt-task-cell">
+      <div class="vt-task-name" title="${name}">${name}</div>
+      <div class="vt-task-meta" title="${escapeHtml(ownerNames(t.assigned_to))}">${escapeHtml(t.task_id || "")}${t.assigned_to ? ` · ${escapeHtml(ownerNames(t.assigned_to))}` : ""}${due ? ` · <span class="${t.is_overdue ? "vt-overdue" : ""}">Due ${due}</span>` : ""}</div>
+    </td>`;
+}
+
+const prioChip = (t) => {
+  const p = priorityInfo(t.task_priority);
+  return `<span class="vt-prio ${p.cls}" title="${escapeHtml(p.label)}">${p.code}</span>`;
+};
+
+const statusChip = (t) => {
+  const b = statusBucket(t.task_status);
+  return `<span class="vt-status ${b}">${escapeHtml(t.task_status || STATUS_BUCKET_LABELS[b])}</span>`;
+};
+
+function renderVersionBlock(version, tasks, allTasks, canManage, canManageTasks) {
+  const sec = version.section_type;
+  const closed = sec === "closed";
+  const editable = canManageTasks && !closed;
+  const done = allTasks.filter(isTaskDone).length;
+  const current = sec === "current";
+  const phaseCells = (t) =>
+    PHASE_KEYS.map(
+      (ph) => `
+      <td>
+        ${editable
+          ? `<select class="pw-phase-select ${phasePillClass(t[ph.key])}" data-guid="${t.guid}" data-field="${ph.key}" data-prev="${escapeHtml(t[ph.key] || "Open")}" title="${ph.label}" aria-label="${ph.label}">
+              ${PHASE_OPTIONS.map((o) => `<option value="${o}" ${String(t[ph.key] || "Open") === o ? "selected" : ""}>${o}</option>`).join("")}
+            </select>`
+          : `<span class="pw-phase-select ${phasePillClass(t[ph.key])}" style="cursor:default;" title="${ph.label}">${t[ph.key] === "Done" ? "Done ✔" : escapeHtml(t[ph.key] || "Open")}</span>`}
+      </td>`
+    ).join("");
+  const rowActions = (t) => {
+    if (!editable) return "";
+    const promote = sec === "next" && workspaceData.versions.some((v) => v.section_type === "current" && !v.loose)
+      ? `<button class="vt-row-btn vt-task-promote" data-guid="${t.guid}" title="Move this task to the current version">Promote →</button>` : "";
+    return `<span class="vt-row-actions">${promote}<button class="vt-row-btn vt-task-edit" data-guid="${t.guid}">Edit</button></span>`;
+  };
+  const cols = current
+    ? "<th>#</th><th>Task</th><th>Priority</th><th>Phase Plan</th><th>Development</th><th>Testing</th><th>Deployment</th><th></th>"
+    : `<th>#</th><th>Task</th><th>Priority</th><th>${closed ? "Status" : "Status / Plan"}</th><th></th>`;
+  const colCount = current ? 8 : 5;
   const rows = tasks.length
     ? tasks
         .map(
           (t, i) => `
     <tr data-guid="${t.guid}">
       <td>${i + 1}</td>
-      <td class="pw-task-name">${t.task_name || ""}</td>
-      <td><span class="pw-priority pw-priority-${String(t.task_priority || "Medium").toLowerCase()}">${t.task_priority || "Medium"}</span></td>
-      ${PHASE_KEYS.map(
-        (ph) => `
-        <td>
-          ${canManageTasks
-            ? `<select class="pw-phase-select ${phasePillClass(t[ph.key])}" data-guid="${t.guid}" data-field="${ph.key}" data-prev="${String(t[ph.key] || "Open")}" title="${ph.label}">
-                ${PHASE_OPTIONS.map((o) => `<option value="${o}" ${String(t[ph.key] || "Open") === o ? "selected" : ""}>${o}</option>`).join("")}
-              </select>`
-            : `<span class="pw-phase-select ${phasePillClass(t[ph.key])}" style="cursor:default;" title="${ph.label}">${t[ph.key] || "Open"}</span>`
-          }
-        </td>`
-      ).join("")}
+      ${taskNameCell(t)}
+      <td>${prioChip(t)}</td>
+      ${current ? phaseCells(t) : `<td>${closed ? statusChip(t) : isTaskDone(t) ? statusChip(t) : `<span class="vt-status todo">Planned</span>`}</td>`}
+      <td style="text-align:right">${rowActions(t)}</td>
     </tr>`
         )
         .join("")
-    : `<tr><td colspan="7" class="placeholder-text">No tasks in this version yet.</td></tr>`;
+    : `<tr><td colspan="${colCount}" class="vt-empty">No tasks in this version yet.</td></tr>`;
+
+  const actions = [];
+  if (!version.loose && canManage && sec !== "current") {
+    actions.push(`<button class="vt-btn vt-version-section" data-version="${escapeHtml(version.version_id)}" data-section="current"><i class="fa-solid fa-arrow-up"></i> Promote to Current</button>`);
+  }
+  if (!version.loose && canManage && sec === "current") {
+    actions.push(`<button class="vt-btn vt-version-section" data-version="${escapeHtml(version.version_id)}" data-section="closed"><i class="fa-solid fa-box-archive"></i> Close</button>`);
+  }
+  if (!version.loose && canManageTasks && !closed) {
+    actions.push(`<button class="vt-btn pw-btn-add-task" data-board-id="${escapeHtml(version.board_id || "")}" data-board-name="${escapeHtml(version.name || "")}"><i class="fa-solid fa-plus"></i> Task</button>`);
+  }
+  if (!version.loose && canManage) {
+    actions.push(`<button class="vt-btn pw-version-edit" data-guid="${version.guid}" title="Edit version"><i class="fa-solid fa-pen"></i> Edit</button>`);
+  }
 
   return `
-    <div class="pw-version-block" data-guid="${version.guid}" data-board-id="${version.board_id}">
+    <div class="pw-version-block ${closed ? "vt-closed" : ""}" data-guid="${version.guid || ""}" data-board-id="${escapeHtml(version.board_id || "")}">
       <div class="pw-version-head">
         <div class="pw-version-title">
-          <span class="pw-version-dot ${projectStatusClass(status)}"></span>
-          ${version.board_name || ""}
-          <span class="pw-version-meta">${version.board_description || ""}</span>
+          <span class="vt-sec vt-sec-${sec}">${SECTION_LABELS[sec]}</span>
+          <span class="vt-version-name" title="${escapeHtml(version.name)}">${escapeHtml(version.name)}</span>
+          ${version.update_date ? `<span class="pw-version-meta">${fmtDateLabel(version.update_date)}</span>` : ""}
+          <span class="vt-progress-mini">${done}/${allTasks.length} done</span>
         </div>
-        <div class="pw-version-actions">
-          ${canManage
-            ? `<select class="pw-version-status" data-guid="${version.guid}" data-current="${status}">${PROJECT_STATUS_OPTIONS.map((o) => `<option value="${o}" ${status === o ? "selected" : ""}>${o}</option>`).join("")}</select>`
-            : `<span class="status-badge ${projectStatusClass(status)}">${status}</span>`
-          }
-          ${canManage ? `<button class="pw-icon-btn pw-version-edit" data-guid="${version.guid}" title="Edit version"><i class="fa-solid fa-pen"></i></button>` : ""}
-          ${canManageTasks ? `<button class="pw-btn-add-task" data-board-id="${version.board_id || ""}" data-board-name="${version.board_name || ""}"><i class="fa-solid fa-plus"></i> Task</button>` : ""}
-        </div>
+        <div class="pw-version-actions">${actions.join("")}</div>
       </div>
       <div class="table-container">
         <table class="table pw-task-table">
-          <thead><tr><th>#</th><th>Task / Feature</th><th>Priority</th><th>Phase Plan</th><th>Development</th><th>Testing</th><th>Deployment</th></tr></thead>
+          <thead><tr>${cols}</tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
     </div>`;
 }
 
+function renderInternalBlock(group, tasks, showTitle, canManageTasks) {
+  const statuses = ["New", "In Progress", "Hold", "Completed"];
+  const rows = tasks.length
+    ? tasks
+        .map((t, i) => {
+          const name = escapeHtml(t.task_name || "");
+          const due = t.due_date ? fmtDateLabel(String(t.due_date).slice(0, 10)) : "—";
+          return `
+      <tr data-guid="${t.guid}">
+        <td>${i + 1}</td>
+        <td class="vt-task-cell"><div class="vt-task-name" title="${name}">${name}</div><div class="vt-task-meta">${escapeHtml(t.task_id || "")}</div></td>
+        <td class="vt-task-meta" style="max-width:200px" title="${escapeHtml(ownerNames(t.assigned_to))}">${escapeHtml(ownerNames(t.assigned_to)) || "—"}</td>
+        <td class="${t.is_overdue ? "vt-overdue" : ""}">${due}</td>
+        <td>${prioChip(t)}</td>
+        <td>${canManageTasks
+          ? `<select class="pw-phase-select vt-status-select ${phasePillClass(statusBucket(t.task_status) === "done" ? "Done" : statusBucket(t.task_status) === "progress" ? "In Progress" : statusBucket(t.task_status) === "blocked" ? "Pending" : "Open")}" data-guid="${t.guid}" data-prev="${escapeHtml(t.task_status || "New")}" aria-label="Status">
+              ${[...new Set([...(t.task_status && !statuses.includes(t.task_status) ? [t.task_status] : []), ...statuses])].map((s) => `<option value="${escapeHtml(s)}" ${String(t.task_status || "New") === s ? "selected" : ""}>${escapeHtml(s)}</option>`).join("")}
+            </select>`
+          : statusChip(t)}</td>
+        <td style="text-align:right">${canManageTasks ? `<span class="vt-row-actions"><button class="vt-row-btn vt-task-edit" data-guid="${t.guid}">Edit</button></span>` : ""}</td>
+      </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="7" class="vt-empty">No tasks here yet.</td></tr>`;
+  return `
+    <div class="pw-version-block" data-board-id="${escapeHtml(group.board_id || "")}">
+      ${showTitle ? `<div class="pw-version-head"><div class="pw-version-title"><span class="vt-version-name" title="${escapeHtml(group.name)}">${escapeHtml(group.name)}</span></div></div>` : ""}
+      <div class="table-container">
+        <table class="table pw-task-table">
+          <thead><tr><th>#</th><th>Task</th><th>Owner</th><th>Due</th><th>Priority</th><th>Status</th><th></th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+async function patchTask(guid, body) {
+  const res = await fetch(`${API_ROOT}/api/tasks/${encodeURIComponent(guid)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || out.success === false) {
+    const err = new Error(out.error || "Could not save the task.");
+    err.status = res.status;
+    throw err;
+  }
+  return out;
+}
+
+const findTask = (guid) => (workspaceData?.tasks || []).find((t) => t.guid === guid);
+
+async function reloadWorkspace() {
+  if (workspaceData?.projectId) await loadWorkspaceDates(workspaceData.projectId);
+}
+
 function wireVersionBlocks(projectId, canManage, canManageTasks) {
-  document.querySelectorAll(".pw-phase-select").forEach((sel) => {
+  document.querySelectorAll(".pw-phase-select[data-field]").forEach((sel) => {
     sel.addEventListener("change", async (e) => {
       const el = e.currentTarget;
       const guid = el.getAttribute("data-guid");
@@ -4855,21 +5184,17 @@ function wireVersionBlocks(projectId, canManage, canManageTasks) {
       const value = el.value;
       el.disabled = true;
       try {
-        const res = await fetch(`${API_ROOT}/api/tasks/${encodeURIComponent(guid)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ [field]: value }),
-        });
-        const out = await res.json().catch(() => ({}));
-        if (res.status === 409) {
-          showToast(out.error || "Phase status columns are not installed yet. Run the Projects migration to save these changes.", "warning", 8000);
-          throw new Error("not migrated");
-        }
-        if (!res.ok || out.success === false) throw new Error(out.error || "Failed to update status");
+        await patchTask(guid, { [field]: value });
         el.className = `pw-phase-select ${phasePillClass(value)}`;
         el.setAttribute("data-prev", value);
+        const task = findTask(guid);
+        if (task) task[field] = value;
       } catch (err) {
-        if (err?.message !== "not migrated") showToast(err?.message || "Could not update phase status.", "error");
+        showToast(
+          err.status === 409 ? err.message || "Phase status columns are not installed yet. Run the Projects migration to save these changes." : err?.message || "Could not update phase status.",
+          err.status === 409 ? "warning" : "error",
+          8000
+        );
         el.value = el.getAttribute("data-prev") || "Open";
       } finally {
         el.disabled = false;
@@ -4877,51 +5202,163 @@ function wireVersionBlocks(projectId, canManage, canManageTasks) {
     });
   });
 
+  document.querySelectorAll(".vt-status-select").forEach((sel) => {
+    sel.addEventListener("change", async (e) => {
+      const el = e.currentTarget;
+      el.disabled = true;
+      try {
+        await patchTask(el.getAttribute("data-guid"), { task_status: el.value });
+        showToast("Status updated.", "success");
+        await reloadWorkspace();
+      } catch (err) {
+        showToast(err?.message || "Could not update the status.", "error", 8000);
+        el.value = el.getAttribute("data-prev") || "New";
+        el.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll(".vt-task-promote").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const current = workspaceData.versions.find((v) => v.section_type === "current" && !v.loose);
+      if (!current) return;
+      btn.disabled = true;
+      try {
+        await patchTask(btn.getAttribute("data-guid"), { board_id: current.board_id, version_id: current.version_id });
+        showToast(`Moved to ${shortTitle(current.name, 6)}.`, "success");
+        await reloadWorkspace();
+      } catch (err) {
+        showToast(err?.message || "Could not move the task.", "error", 8000);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll(".vt-task-edit").forEach((btn) => {
+    btn.addEventListener("click", () => showWorkspaceTaskEdit(findTask(btn.getAttribute("data-guid"))));
+  });
+
   if (canManage) {
-    document.querySelectorAll(".pw-version-status").forEach((sel) => {
-      sel.addEventListener("change", async (e) => {
-        const el = e.currentTarget;
-        const guid = el.getAttribute("data-guid");
-        const prev = el.getAttribute("data-current");
-        const next = el.value;
-        if (next === prev) return;
-        el.disabled = true;
+    document.querySelectorAll(".vt-version-section").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const versionId = btn.getAttribute("data-version");
+        const section = btn.getAttribute("data-section");
+        btn.disabled = true;
         try {
-          const res = await fetch(`${API_ROOT}/api/boards/${encodeURIComponent(guid)}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status: next }),
-          });
-          const out = await res.json().catch(() => ({}));
-          if (!res.ok || out.success === false) throw new Error(out.error || "Failed to update version status");
-          await loadWorkspaceDates(projectId, canManage, getProjectAccess().canCreateBoards, canManageTasks);
+          await setVersionSection(projectId, versionId, section);
+          showToast(section === "current" ? "Version is now current. The previous current version was closed." : "Version closed.", "success");
+          await reloadWorkspace();
         } catch (err) {
-          alert(err?.message || "Failed to update version status");
-          el.value = prev;
-          el.disabled = false;
+          showToast(err?.message || "Could not change the version section.", err.status === 409 ? "warning" : "error", 8000);
+          btn.disabled = false;
         }
       });
     });
     document.querySelectorAll(".pw-version-edit").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        showVersionModal(projectId, btn.getAttribute("data-guid"));
-      });
+      btn.addEventListener("click", () => showVersionModal(projectId, btn.getAttribute("data-guid")));
     });
   }
 
   if (canManageTasks) {
     document.querySelectorAll(".pw-btn-add-task").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        openWorkspaceTaskForm(projectId, btn.getAttribute("data-board-id"), btn.getAttribute("data-board-name"));
-      });
+      btn.addEventListener("click", () => openWorkspaceTaskForm(projectId, btn.getAttribute("data-board-id"), btn.getAttribute("data-board-name")));
     });
   }
+}
+
+async function setVersionSection(projectId, versionId, section) {
+  const res = await fetch(`${API_ROOT}/api/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/section`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ section_type: section }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || out.success === false) {
+    const err = new Error(out.error || "Could not change the version section.");
+    err.status = res.status;
+    throw err;
+  }
+}
+
+function showWorkspaceTaskEdit(task) {
+  if (!task) return;
+  const statuses = [...new Set([task.task_status || "New", "New", "In Progress", "Hold", "Completed"])];
+  const formHtml = `
+    <div class="modal-form modern-form leave-form pw-task-modal">
+      <div class="form-section">
+        <div class="form-grid two-col">
+          <div class="form-field" style="grid-column:1/-1">
+            <label class="form-label" for="vt-edit-name">Task / feature name</label>
+            <input class="input-control" id="vt-edit-name" maxlength="250" value="${escapeHtml(task.task_name || "")}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="vt-edit-priority">Priority</label>
+            <select class="input-control" id="vt-edit-priority">${["Low", "Medium", "High"].map((p) => `<option ${String(task.task_priority || "Medium") === p ? "selected" : ""}>${p}</option>`).join("")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="vt-edit-status">Status</label>
+            <select class="input-control" id="vt-edit-status">${statuses.map((s) => `<option ${String(task.task_status || "New") === s ? "selected" : ""}>${escapeHtml(s)}</option>`).join("")}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="vt-edit-start">Start date</label>
+            <input class="input-control" type="date" id="vt-edit-start" value="${String(task.start_date || "").slice(0, 10)}" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="vt-edit-due">Due date</label>
+            <input class="input-control" type="date" id="vt-edit-due" value="${String(task.due_date || "").slice(0, 10)}" />
+          </div>
+        </div>
+        <p class="pw-modal-intro" style="margin-top:12px">Assigned to: ${escapeHtml(ownerNames(task.assigned_to)) || "nobody"}. Change people from the task's project page.</p>
+      </div>
+    </div>`;
+  renderModal(`Edit ${escapeHtml(task.task_id || "task")}`, formHtml, "vt-edit-save", "normal", "Save");
+  const form = document.getElementById("modal-form");
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = document.getElementById("vt-edit-name").value.trim();
+    const start = document.getElementById("vt-edit-start").value || null;
+    const due = document.getElementById("vt-edit-due").value || null;
+    if (!name) return showToast("Enter a task name.", "warning");
+    if (start && due && due < start) return showToast("The due date can't be before the start date.", "warning");
+    const body = {
+      task_name: name,
+      task_priority: document.getElementById("vt-edit-priority").value,
+      task_status: document.getElementById("vt-edit-status").value,
+      start_date: start,
+      due_date: due,
+    };
+    const save = document.getElementById("vt-edit-save");
+    if (save) save.disabled = true;
+    try {
+      await patchTask(task.guid, body);
+      closeModal();
+      showToast("Task saved.", "success");
+      await reloadWorkspace();
+    } catch (err) {
+      showToast(err?.message || "Could not save the task.", "error", 8000);
+      if (save) save.disabled = false;
+    }
+  });
 }
 
 function showVersionModal(projectId, versionOrGuid = null) {
   const version = typeof versionOrGuid === "string" ? lastWorkspaceBoards.find((b) => b.guid === versionOrGuid) || null : versionOrGuid;
   const isEdit = !!version;
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = todayIsoLocal();
+  const currentSection = (workspaceData?.versions || []).find((v) => v.guid && version && v.guid === version.guid)?.section_type || "next";
+  const sectionPicker = `
+          <div class="form-field" style="grid-column:1 / -1;">
+            <span class="form-label">Section</span>
+            <div class="vt-section-pick" role="radiogroup" aria-label="Version section">
+              ${[
+                ["current", "Current", "The release being built now. The old current one is closed."],
+                ["next", "Upcoming", "Planned for a later release."],
+                ["closed", "Closed", "Released or stopped. Read-only."],
+              ]
+                .map(([key, label, help]) => `<label><span><input type="radio" name="vr-section" value="${key}" ${currentSection === key ? "checked" : ""}/><strong>${label}</strong></span><span class="form-section-copy">${help}</span></label>`)
+                .join("")}
+            </div>
+          </div>`;
 
   const formHtml = `
     <div class="modal-form modern-form leave-form board-form-v2">
@@ -4955,6 +5392,7 @@ function showVersionModal(projectId, versionOrGuid = null) {
             <label class="form-label" for="vr-desc">Description</label>
             <textarea class="input-control" id="vr-desc" rows="3">${version?.board_description || ""}</textarea>
           </div>
+          ${sectionPicker}
         </div>
       </div>
     </div>`;
@@ -4972,6 +5410,7 @@ function showVersionModal(projectId, versionOrGuid = null) {
       alert("⚠️ Please enter a version name");
       return;
     }
+    const pickedSection = document.querySelector('input[name="vr-section"]:checked')?.value || currentSection;
     try {
       const url = isEdit ? `${API_ROOT}/api/boards/${version.guid}` : `${API_ROOT}/api/projects/${projectId}/boards`;
       const method = isEdit ? "PATCH" : "POST";
@@ -4979,7 +5418,15 @@ function showVersionModal(projectId, versionOrGuid = null) {
       const data = await res.json();
       if (res.ok && data.success) {
         closeModal();
-        workspaceState.dateKey = payload.update_date;
+        const versionId = isEdit ? version.board_id : data.board_id;
+        if (versionId && (pickedSection !== currentSection || (!isEdit && pickedSection !== "next"))) {
+          try {
+            await setVersionSection(projectId, versionId, pickedSection);
+          } catch (err) {
+            showToast(`Version saved, but its section was not: ${err.message}`, "warning", 8000);
+          }
+        }
+        workspaceState.dateKey = null;
         if (data.update_date_saved === false) {
           showToast("Version saved without its date. Run the Projects database migration to enable date grouping.", "warning", 8000);
         } else {
@@ -5002,8 +5449,9 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
     alert("You don't have permission to create project tasks.");
     return;
   }
-  const safeBoardId = boardId || "General";
-  const safeBoardName = boardName || safeBoardId;
+  const internal = workspaceData?.projectId === projectId && workspaceData.category === "internal";
+  const safeBoardId = boardId || lastWorkspaceBoards[0]?.board_id || "General";
+  const safeBoardName = boardName || lastWorkspaceBoards.find((b) => b.board_id === safeBoardId)?.board_name || safeBoardId;
   const versionOptions = lastWorkspaceBoards.map((board) =>
     `<option value="${board.board_id}" ${board.board_id === safeBoardId ? "selected" : ""}>${board.board_name || board.board_id}</option>`
   ).join("");
@@ -5020,7 +5468,7 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
   const formHtml = `
     <div class="modal-form modern-form leave-form pw-task-modal">
       <div class="form-section">
-        <p class="pw-modal-intro">Create a task in <strong>${safeBoardName}</strong>. Assigned work remains available in My Tasks for time tracking.</p>
+        <p class="pw-modal-intro">Create a task in <strong>${escapeHtml(internal ? workspaceData.project?.name || safeBoardName : safeBoardName)}</strong>. Assigned work remains available in My Tasks for time tracking.</p>
         <div class="form-grid two-col">
           <div class="form-field with-icon" style="grid-column:1/-1">
             <label class="form-label" for="pw-task-name">Task / feature name <span class="pw-required">*</span></label>
@@ -5030,8 +5478,8 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
             <label class="form-label" for="pw-task-description">Description</label>
             <div class="input-wrapper"><i class="fa-regular fa-note-sticky"></i><textarea class="input-control" id="pw-task-description" rows="2" placeholder="Add context, links, or acceptance notes"></textarea></div>
           </div>
-          <div class="form-field with-icon">
-            <label class="form-label" for="pw-task-version">Version</label>
+          <div class="form-field with-icon" ${internal && lastWorkspaceBoards.length < 2 ? 'style="display:none"' : ""}>
+            <label class="form-label" for="pw-task-version">${internal ? "Group" : "Version"}</label>
             <div class="input-wrapper"><i class="fa-solid fa-code-branch"></i>
               <select class="input-control" id="pw-task-version">${versionOptions || `<option value="${safeBoardId}">${safeBoardName}</option>`}</select>
             </div>
@@ -5066,8 +5514,8 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
             <div class="input-wrapper"><i class="fa-regular fa-clock"></i><input class="input-control" id="pw-due-time" type="time" /></div>
           </div>
         </div>
-        <div class="form-section-header" style="margin:18px 0 10px"><div><p class="form-eyebrow">Delivery tracking</p><h3 style="font-size:14px;margin:0">Phase status</h3></div></div>
-        <div class="pw-phase-grid">${initialPhaseFields}</div>
+        ${internal ? "" : `<div class="form-section-header" style="margin:18px 0 10px"><div><p class="form-eyebrow">Delivery tracking</p><h3 style="font-size:14px;margin:0">Phase status</h3></div></div>
+        <div class="pw-phase-grid">${initialPhaseFields}</div>`}
       </div>
     </div>`;
 
@@ -5126,7 +5574,7 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
       board_id: versionSelect.value || safeBoardId,
       board_name: versionSelect.selectedOptions?.[0]?.textContent || safeBoardName,
     };
-    for (const phase of PHASE_KEYS) payload[phase.key] = document.getElementById(`tk-phase-${phase.key}`).value;
+    if (!internal) for (const phase of PHASE_KEYS) payload[phase.key] = document.getElementById(`tk-phase-${phase.key}`).value;
 
     const saveButton = document.getElementById("pw-task-save");
     saveButton.disabled = true;
@@ -5155,76 +5603,183 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
   });
 }
 
+function railsCollapsed() {
+  return Boolean(readPref("railsCollapsed", false));
+}
+
+function toggleRails() {
+  const root = document.querySelector(".vtab");
+  if (!root) return;
+  if (window.matchMedia("(max-width: 1180px)").matches) {
+    root.classList.toggle("drawer-open");
+    return;
+  }
+  const next = !root.classList.contains("rails-collapsed");
+  root.classList.toggle("rails-collapsed", next);
+  writePref("railsCollapsed", next);
+  root.querySelectorAll(".vt-collapse i").forEach((i) => {
+    i.className = `fa-solid ${next ? "fa-chevron-right" : "fa-chevron-left"}`;
+  });
+}
+
+function wireVtabKeys() {
+  if (vtabKeysWired) return;
+  vtabKeysWired = true;
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "[" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!document.querySelector(".vtab")) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+    if (document.querySelector("#modal-container .modal-overlay")) return;
+    e.preventDefault();
+    toggleRails();
+  });
+}
+
+function exportWorkspacePdf() {
+  const done = () => {
+    document.body.classList.remove("vtab-printing");
+    window.removeEventListener("afterprint", done);
+  };
+  document.body.classList.add("vtab-printing");
+  window.addEventListener("afterprint", done);
+  window.print();
+  setTimeout(done, 1500);
+}
+
+async function createDefaultInternalCategories() {
+  try {
+    const res = await fetch(`${API_ROOT}/api/projects/internal/default-categories`, { method: "POST" });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || out.success === false) throw Object.assign(new Error(out.error || "Could not create the categories."), { status: res.status });
+    const made = (out.created || []).length;
+    showToast(made ? `Created ${made} internal ${made === 1 ? "category" : "categories"}.` : "All starter categories already exist.", "success");
+    await renderProjectsWorkspace(null);
+  } catch (err) {
+    showToast(err?.message || "Could not create the categories.", err.status === 409 ? "warning" : "error", 8000);
+  }
+}
+
 async function renderProjectsWorkspace(selectedId) {
   await fetchProjects();
   const appEl = document.getElementById("app-content");
+  const { canManage, canCreateBoards } = getProjectAccess();
+  wireVtabKeys();
 
-  if (!projectsCache.length) {
-    const { canManage } = getProjectAccess();
-    appEl.innerHTML = getPageContentHTML(
-      "Projects",
-      `${PW_STYLES}<div class="proj-workspace" style="grid-template-columns:1fr;"><div class="pw-col"><div class="placeholder-text" style="padding:40px;">No projects yet.${canManage ? ' <button id="pw-empty-add" class="btn btn-primary">+ New project</button>' : ""}</div></div></div>`,
-      ""
-    );
-    document.getElementById("pw-empty-add")?.addEventListener("click", () => showProjectModal());
-    return;
-  }
+  // the category follows a deep-linked project; otherwise it is the last one used
+  const linked = selectedId ? projectsCache.find((p) => p.id === selectedId) : null;
+  if (linked) workspaceState.category = projectCategory(linked);
+  const category = workspaceState.category;
+  const inCategory = categoryProjects(category);
 
-  const { canManage, canManageTasks, canCreateBoards } = getProjectAccess();
-  const visibleProjects = projectsCache.filter((project) => {
+  if (linked && normalizeProjectStatus(linked.status) !== "Active") workspaceState.projectFilter = "Inactive";
+  const visibleProjects = inCategory.filter((project) => {
     const active = normalizeProjectStatus(project.status) === "Active";
     return workspaceState.projectFilter === "Active" ? active : !active;
   });
-  const pid =
-    selectedId && visibleProjects.some((p) => p.id === selectedId)
-      ? selectedId
-      : workspaceState.projectId && visibleProjects.some((p) => p.id === workspaceState.projectId)
-      ? workspaceState.projectId
-      : visibleProjects[0]?.id || null;
-  if (pid !== workspaceState.projectId) workspaceState.dateKey = null;
+  const remembered = readPref(`lastProject.${category}`, null);
+  const pick = [selectedId, workspaceState.projectId, remembered].find((id) => id && visibleProjects.some((p) => p.id === id));
+  const pid = pick || visibleProjects[0]?.id || null;
+  if (pid !== workspaceState.projectId) {
+    workspaceState.dateKey = null;
+    workspaceData = null;
+  }
   workspaceState.projectId = pid;
+  if (pid) writePref(`lastProject.${category}`, pid);
   const proj = projectsCache.find((p) => p.id === pid);
-  const activeCount = projectsCache.filter((p) => normalizeProjectStatus(p.status) === "Active").length;
-  const inactiveCount = projectsCache.length - activeCount;
+  const activeCount = inCategory.filter((p) => normalizeProjectStatus(p.status) === "Active").length;
+  const inactiveCount = inCategory.length - activeCount;
+  const collapsed = railsCollapsed();
+  const chevron = collapsed ? "fa-chevron-right" : "fa-chevron-left";
+  const isInternal = category === "internal";
+  const boardLink = proj && !isInternal
+    ? `#/time-projects?id=${encodeURIComponent(proj.id)}&tab=crm`
+    : "";
 
   appEl.innerHTML = getPageContentHTML(
     "Projects",
     `${PW_STYLES}
-    <div class="proj-workspace">
-      <div class="pw-col pw-projects">
-        <div class="pw-col-head">
-          <h3><i class="fa-solid fa-layer-group" style="color:#4f46e5"></i> Projects</h3>
-          ${canManage ? '<button id="pw-add-project" class="pw-link-btn" type="button"><i class="fa-solid fa-plus"></i> New project</button>' : ""}
+    <div class="vtab ${collapsed ? "rails-collapsed" : ""}">
+      <div class="vt-topbar">
+        <div class="vt-topbar-title"><i class="fa-solid fa-diagram-project" style="color:var(--vt-accent)"></i><span title="${escapeHtml(proj?.name || "")}">${escapeHtml(proj?.name || "Projects")}</span></div>
+        <label class="vt-search"><i class="fa-solid fa-magnifying-glass"></i><input id="vt-search" type="search" placeholder="Search tasks, versions, people" value="${escapeHtml(workspaceState.search)}" aria-label="Search tasks and versions" /></label>
+        <div class="vt-toggle" role="group" aria-label="View">
+          <button class="on" type="button" aria-pressed="true"><i class="fa-solid fa-table-list"></i> Table</button>
+          ${boardLink ? `<a href="${boardLink}" title="Kanban board for this project"><i class="fa-solid fa-table-columns"></i> Board</a>` : ""}
         </div>
-        <div class="pw-project-filters" role="tablist" aria-label="Project status">
-          <button class="pw-filter-btn ${workspaceState.projectFilter === "Active" ? "active" : ""}" data-filter="Active" role="tab" aria-selected="${workspaceState.projectFilter === "Active"}">Active <span class="pw-filter-count">${activeCount}</span></button>
-          <button class="pw-filter-btn ${workspaceState.projectFilter === "Inactive" ? "active" : ""}" data-filter="Inactive" role="tab" aria-selected="${workspaceState.projectFilter === "Inactive"}">Inactive <span class="pw-filter-count">${inactiveCount}</span></button>
-        </div>
-        <div class="pw-project-list" id="pw-project-list">${renderProjectRows(pid, canManage)}</div>
+        <button class="vt-btn" id="vt-export" type="button" ${pid ? "" : "disabled"}><i class="fa-regular fa-file-pdf"></i> Export PDF</button>
+        <button class="vt-btn" id="vt-refresh" type="button"><i class="fa-solid fa-rotate"></i> Refresh</button>
       </div>
-      <div class="pw-col pw-dates" id="pw-dates-col">
-        <div class="pw-col-head">
-          <h3><i class="fa-regular fa-calendar" style="color:#4f46e5"></i> Dates</h3>
-          ${canCreateBoards ? '<button id="pw-add-date" class="pw-link-btn" type="button"><i class="fa-solid fa-plus"></i> Date</button>' : ""}
-        </div>
-        <div class="pw-dates-list" id="pw-dates-list">${pid ? '<div class="placeholder-text">Loading…</div>' : '<div class="pw-empty-state">Choose a status tab with projects to view dates.</div>'}</div>
-      </div>
-      <div class="pw-col pw-main" id="pw-main-col">
-        <div class="pw-col-head">
-          <h3><i class="fa-solid fa-diagram-project" style="color:#4f46e5"></i> ${proj ? proj.name : "Select a project"} <span class="pw-sub">Versions &amp; tasks</span></h3>
-          <div class="pw-head-actions">
-            ${pid ? `<a href="#/time-projects?id=${encodeURIComponent(pid)}&tab=contributors" class="pw-link-btn"><i class="fa-solid fa-users"></i> Contributors</a>
-            <a href="#/time-projects?id=${encodeURIComponent(pid)}&tab=details" class="pw-link-btn"><i class="fa-solid fa-clipboard-list"></i> Details</a>` : ""}
+      <div class="proj-workspace">
+        <div class="pw-col pw-projects">
+          <div class="pw-col-head">
+            <h3><i class="fa-solid fa-layer-group" style="color:#4f46e5"></i> <span class="vt-label">${isInternal ? "Work categories" : "Projects"}</span></h3>
+            ${canManage ? `<button id="pw-add-project" class="pw-link-btn" type="button"><i class="fa-solid fa-plus"></i> New</button>` : ""}
+            <button class="vt-collapse" type="button" title="Collapse or expand the side panels ( [ )" aria-label="Collapse or expand the side panels"><i class="fa-solid ${chevron}"></i></button>
+          </div>
+          <div class="vt-strip-icons">${visibleProjects
+            .slice(0, 20)
+            .map((p) => `<button class="vt-strip-dot ${p.id === pid ? "on" : ""}" data-id="${escapeHtml(p.id)}" title="${escapeHtml(p.name)}" style="border-left:3px solid ${projectColor(p.id)}">${escapeHtml(String(p.name || p.id).trim().slice(0, 2).toUpperCase())}</button>`)
+            .join("")}</div>
+          <div class="vt-rail-body">
+            <div class="vt-cat-tabs" role="tablist" aria-label="Project category">
+              ${CATEGORIES.map((c) => `<button class="vt-cat-tab ${c.key === category ? "on" : ""}" data-category="${c.key}" role="tab" aria-selected="${c.key === category}" title="${c.label}"><i class="fa-solid ${c.icon}"></i> ${c.label}</button>`).join("")}
+            </div>
+            <div class="pw-project-filters" role="tablist" aria-label="Project status">
+              <button class="pw-filter-btn ${workspaceState.projectFilter === "Active" ? "active" : ""}" data-filter="Active" role="tab" aria-selected="${workspaceState.projectFilter === "Active"}">Active <span class="pw-filter-count">${activeCount}</span></button>
+              <button class="pw-filter-btn ${workspaceState.projectFilter === "Inactive" ? "active" : ""}" data-filter="Inactive" role="tab" aria-selected="${workspaceState.projectFilter === "Inactive"}">Inactive <span class="pw-filter-count">${inactiveCount}</span></button>
+            </div>
+            <div class="pw-project-list" id="pw-project-list">${renderProjectRows(pid, canManage)}</div>
+            ${isInternal && canManage ? `<div class="vt-rail-foot"><button class="vt-btn" id="vt-default-cats" type="button"><i class="fa-solid fa-wand-magic-sparkles"></i> Create default categories</button></div>` : ""}
           </div>
         </div>
-        <div class="pw-main-body" id="pw-main-body">${pid ? '<div class="placeholder-text">Loading…</div>' : '<div class="pw-empty-state">No project is selected in this status view.</div>'}</div>
+        <div class="pw-col pw-dates" id="pw-dates-col">
+          <div class="pw-col-head">
+            <h3><i class="fa-regular fa-calendar" style="color:#4f46e5"></i> <span class="vt-label">Dates</span></h3>
+            ${canCreateBoards && !isInternal && pid ? '<button id="pw-add-date" class="pw-link-btn" type="button"><i class="fa-solid fa-plus"></i> Date</button>' : ""}
+            <button class="vt-collapse" type="button" title="Collapse or expand the side panels ( [ )" aria-label="Collapse or expand the side panels"><i class="fa-solid ${chevron}"></i></button>
+          </div>
+          <div class="vt-strip-icons" id="vt-date-strip"></div>
+          <div class="vt-rail-body">
+            <div class="pw-dates-list" id="pw-dates-list">${pid ? '<div class="placeholder-text">Loading…</div>' : '<div class="pw-empty-state">Pick a project to see its dates.</div>'}</div>
+          </div>
+        </div>
+        <div class="pw-col pw-main" id="pw-main-col">
+          <div class="pw-main-body" id="pw-main-body" style="padding:0;display:flex;flex-direction:column;min-height:0">${pid
+            ? '<div class="placeholder-text">Loading…</div>'
+            : `<div class="vt-empty">${inCategory.length ? "No project in this status view." : isInternal ? `No internal work categories yet.${canManage ? " Use “Create default categories” or + New." : ""}` : `No projects yet.${canManage ? " Use + New to add one." : ""}`}</div>`}</div>
+        </div>
       </div>
     </div>`,
     ""
   );
 
   wireProjectRows(canManage);
-  document.getElementById("pw-add-project")?.addEventListener("click", () => showProjectModal());
+  document.getElementById("pw-add-project")?.addEventListener("click", () => showProjectModal({ category }));
+  document.getElementById("vt-default-cats")?.addEventListener("click", createDefaultInternalCategories);
+  document.getElementById("vt-export")?.addEventListener("click", exportWorkspacePdf);
+  document.getElementById("vt-refresh")?.addEventListener("click", () => renderProjectsWorkspace(workspaceState.projectId));
+  document.querySelectorAll(".vt-collapse").forEach((b) => b.addEventListener("click", toggleRails));
+  let searchTimer = null;
+  document.getElementById("vt-search")?.addEventListener("input", (e) => {
+    clearTimeout(searchTimer);
+    const value = e.target.value;
+    searchTimer = setTimeout(() => {
+      workspaceState.search = value;
+      renderWorkspaceMain();
+    }, 180);
+  });
+  document.querySelectorAll(".vt-cat-tab").forEach((button) => {
+    button.addEventListener("click", () => {
+      const next = button.getAttribute("data-category");
+      if (next === workspaceState.category) return;
+      workspaceState.category = next;
+      writePref("category", next);
+      workspaceState.projectId = null;
+      workspaceState.dateKey = null;
+      renderProjectsWorkspace(null);
+    });
+  });
   document.querySelectorAll(".pw-filter-btn").forEach((button) => {
     button.addEventListener("click", () => {
       const nextFilter = button.getAttribute("data-filter");
@@ -5235,7 +5790,7 @@ async function renderProjectsWorkspace(selectedId) {
     });
   });
 
-  if (pid) await loadWorkspaceDates(pid, canManage, canCreateBoards, canManageTasks);
+  if (pid) await loadWorkspaceDates(pid);
 }
 
 // ==========================
@@ -5251,7 +5806,7 @@ export const renderProjectsRoute = async () => {
   // "details" and "contributors" keep their existing tabbed page; everything
   // else (no id, or the retired "boards"/"crm" tabs) lands on the new
   // Projects → Dates → Versions workspace.
-  if (id && (tab === "details" || tab === "contributors")) {
+  if (id && (tab === "details" || tab === "contributors" || tab === "crm")) {
     renderProjectDetails(id, tab);
   } else {
     await renderProjectsWorkspace(id || null);
