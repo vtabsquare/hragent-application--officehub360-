@@ -66,6 +66,11 @@ RULES = [
     ("self", None, r"^/api/(attendance/(submit|submit-to-inbox))$"),
     # tasks only need a signed-in user: contributors update their own
     ("signed_in", None, r"^/api/(tasks/|projects/<[^>]+>/tasks$)"),
+    # plan 20 (4): team leads see the Version button (canCreateBoards), so they may create and edit versions and
+    # pick their section; deleting a version stays with managers and admins
+    ("lead", {"POST"}, r"^/api/projects/<[^>]+>/boards$"),
+    ("lead", {"PATCH"}, r"^/api/boards/<[^>]+>$"),
+    ("lead", {"PUT"}, r"^/api/projects/<[^>]+>/versions/<[^>]+>/section$"),
     ("manage", None, r"^/api/(clients|projects|boards|contributors)(/|$)"),
 ]
 
@@ -73,13 +78,14 @@ RULES = [
 SUBJECT_FIELDS = ("employee_id", "employeeId", "emp_id", "empId", "user_id", "applied_by")
 
 
-GROUPS = ("admin", "approve", "settings", "team", "hr", "manage", "self", "signed_in")
+GROUPS = ("admin", "approve", "settings", "team", "hr", "manage", "lead", "self", "signed_in")
 
 WHY = {
     "no_token": "Please sign in again.", "bad_or_expired_token": "Your sign-in has expired. Please sign in again.",
     "not_a_login_token": "Please sign in again.", "no_employee_id": "Your account has no employee record. Please ask your admin.",
     "needs_admin": "Only an admin can do this.", "needs_manager_or_admin": "Only a manager or admin can do this.",
     "needs_manager": "Only a manager or admin can do this.",
+    "needs_lead": "Only a team lead, manager or admin can do this.",
     "acting_for_someone_else": "You can only do this for yourself.",
     "own_record": "You can't correct your own record. Please ask your manager or an admin.",
     "not_own_team": "You can only do this for your own team.",
@@ -133,6 +139,8 @@ def would_refuse(group: str, authorization: str, subjects, secret: str, algorith
             reasons.append("not_own_team")
     elif group in ("approve", "manage") and not is_manager:
         reasons.append("needs_manager")
+    elif group == "lead" and not is_manager and level != roles.TEAM_LEAD:
+        reasons.append("needs_lead")
     elif group == "self" and who and not is_admin:
         others = [s for s in subjects if _norm(s) != _norm(who)]
         if others and not is_manager:

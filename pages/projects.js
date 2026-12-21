@@ -7,7 +7,6 @@ import { getUserAccessContext } from "../utils/accessControl.js";
 import { listAllEmployees, isActiveEmployee } from "../features/employeeApi.js";
 import { isEnabled } from "../features/featureFlags.js";
 import {
-  CATEGORIES,
   SECTION_LABELS,
   STATUS_BUCKET_LABELS,
   buildDateRail,
@@ -25,6 +24,7 @@ import {
   writePref,
 } from "../features/projectsVtab.js";
 import "../features/projectsVtab.css";
+import { fetchWithTimeout, readJson } from "../utils/fetchWithTimeout.js";
 
 // // ROLE CHECKER
 // function getUserRole() {
@@ -1424,7 +1424,13 @@ async function handleSaveProject(p) {
   workspaceState.category = category;
   writePref("category", category);
   workspaceState.projectId = payload.crc6f_projectid || p?.id || workspaceState.projectId;
-  await renderProjectsWorkspace(workspaceState.projectId);
+  // plan 20 (5): a project saved as the other kind opens on its own page (Projects or Internal Works)
+  const route = workspaceRouteFor(category);
+  if (!String(window.location.hash || "").startsWith(route)) {
+    window.location.hash = `${route}?id=${encodeURIComponent(workspaceState.projectId || "")}`;
+    return;
+  }
+  await renderProjectsWorkspace(workspaceState.projectId, category);
 }
 
 async function handleDeleteProject(recordId) {
@@ -1602,7 +1608,8 @@ const renderProjectDetails = (id, tab) => {
   const backBtn = document.getElementById("projects-back");
   if (backBtn) {
     backBtn.addEventListener("click", () => {
-      window.location.hash = "#/time-projects";
+      // plan 20 (5): back to Internal Works for an internal category, otherwise to Projects
+      window.location.hash = workspaceRouteFor(projectCategory(p));
     });
   }
 
@@ -3169,8 +3176,8 @@ function getDefaultColor(name) {
 async function fetchProjectTasks(projectId, boardId = "") {
   try {
     const qs = boardId ? `?board_id=${encodeURIComponent(boardId)}` : "";
-    const res = await fetch(`${API_BASE}/api/projects/${projectId}/tasks${qs}`);
-    const data = await res.json();
+    const res = await fetchWithTimeout(`${API_BASE}/api/projects/${projectId}/tasks${qs}`);
+    const data = await readJson(res);
     if (!res.ok || !data.success) {
       throw new Error(data.error || "Failed to load tasks");
     }
@@ -4785,13 +4792,18 @@ async function loadWorkspaceDates(projectId) {
 
   const project = projectsCache.find((p) => p.id === projectId) || {};
   const category = projectCategory(project);
+  const failures = [];
   const getJson = async (url) => {
     try {
-      const res = await fetch(url);
-      const data = await res.json().catch(() => ({}));
-      return res.ok && data.success !== false ? data : null;
+      // plan 20 (1): never wait forever - a request that takes over 20 s is aborted
+      const res = await fetchWithTimeout(url);
+      const data = await readJson(res);
+      if (res.ok && data.success !== false) return data;
+      failures.push(data.error || `Request failed (${res.status}).`);
+      return null;
     } catch (err) {
       console.error("Projects workspace load failed:", url, err);
+      failures.push(err.message || String(err));
       return null;
     }
   };
@@ -4801,6 +4813,15 @@ async function loadWorkspaceDates(projectId) {
     fetchProjectTasks(projectId),
   ]);
   if (workspaceState.projectId !== projectId) return; // the user moved on while this loaded
+  if (!boardsData && !Array.isArray(tasksResult)) {
+    // nothing came back: show why, with a way to try again, instead of a spinner that never ends
+    const reason = escapeHtml(failures[0] || tasksResult?.error || "The server did not answer.");
+    const retryHTML = `<div class="vt-empty vt-load-error"><p>Could not load this project. ${reason}</p><button type="button" class="vt-btn vt-retry-load"><i class="fa-solid fa-rotate-right"></i> Retry</button></div>`;
+    datesList.innerHTML = `<div class="placeholder-text">Could not load.</div>`;
+    mainBody.innerHTML = retryHTML;
+    mainBody.querySelector(".vt-retry-load")?.addEventListener("click", () => loadWorkspaceDates(projectId));
+    return;
+  }
 
   const boards = boardsData?.boards || [];
   lastWorkspaceBoards = boards;
@@ -5267,7 +5288,7 @@ function wireVersionBlocks(projectId, canManage, canManageTasks) {
 }
 
 async function setVersionSection(projectId, versionId, section) {
-  const res = await fetch(`${API_ROOT}/api/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/section`, {
+  const res = await fetchWithTimeout(`${API_ROOT}/api/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/section`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ section_type: section }),
@@ -5397,11 +5418,26 @@ function showVersionModal(projectId, versionOrGuid = null) {
       </div>
     </div>`;
 
-  renderModal(isEdit ? "Edit Version" : "New Version", formHtml, "vr-save");
+  // plan 20 (4.7): a click next to the form must not throw the typed values away
+  renderModal(isEdit ? "Edit Version" : "New Version", formHtml, "vr-save", "normal", "Save", null, { closeOnOutside: false });
+
+  const form = document.getElementById("modal-form");
+  form?.querySelector(".modal-body")?.insertAdjacentHTML("afterbegin", `<div id="vr-error" class="vt-form-error" role="alert" hidden></div>`);
+  const showError = (message) => {
+    const box = document.getElementById("vr-error");
+    if (!box) return alert(message);
+    box.textContent = message;
+    box.hidden = false;
+    box.scrollIntoView({ block: "nearest" });
+  };
+  let saving = false;
 
   // a submit handler (not a click on the submit button) so the form never reloads the page
-  document.getElementById("modal-form")?.addEventListener("submit", async (event) => {
+  form?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (saving) return; // plan 20 (4.4): a double-click must not create two versions
+    const errorBox = document.getElementById("vr-error");
+    if (errorBox) errorBox.hidden = true;
     const payload = {
       board_name: document.getElementById("vr-name").value.trim(),
       board_description: document.getElementById("vr-desc").value.trim(),
@@ -5409,39 +5445,64 @@ function showVersionModal(projectId, versionOrGuid = null) {
       update_date: document.getElementById("vr-date").value || null,
     };
     if (!payload.board_name) {
-      alert("⚠️ Please enter a version name");
+      showError("Please enter a version name.");
+      document.getElementById("vr-name")?.focus();
       return;
     }
     const pickedSection = document.querySelector('input[name="vr-section"]:checked')?.value || currentSection;
+    const saveBtn = document.getElementById("vr-save");
+    const saveLabel = saveBtn?.innerHTML;
+    saving = true;
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…';
+    }
+    const done = () => {
+      saving = false;
+      if (saveBtn && saveBtn.isConnected) {
+        saveBtn.disabled = false;
+        saveBtn.innerHTML = saveLabel;
+      }
+    };
     try {
       const url = isEdit ? `${API_ROOT}/api/boards/${version.guid}` : `${API_ROOT}/api/projects/${projectId}/boards`;
       const method = isEdit ? "PATCH" : "POST";
-      const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        closeModal();
-        const versionId = isEdit ? version.board_id : data.board_id;
-        if (versionId && (pickedSection !== currentSection || (!isEdit && pickedSection !== "next"))) {
-          try {
-            await setVersionSection(projectId, versionId, pickedSection);
-          } catch (err) {
-            showToast(`Version saved, but its section was not: ${err.message}`, "warning", 8000);
-          }
-        }
-        workspaceState.dateKey = null;
-        if (data.update_date_saved === false) {
-          showToast("Version saved without its date. Run the Projects database migration to enable date grouping.", "warning", 8000);
-        } else {
-          showToast(isEdit ? "Version updated." : "Version created.", "success");
-        }
-        const { canManage, canCreateBoards, canManageTasks } = getProjectAccess();
-        await loadWorkspaceDates(projectId, canManage, canCreateBoards, canManageTasks);
-      } else {
-        alert("❌ " + (data.error || "Failed to save version"));
+      // board create can retry on the server, so allow a little longer than the usual 20 s
+      const res = await fetchWithTimeout(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }, 40000);
+      const data = await readJson(res);
+      if (!(res.ok && data.success)) {
+        // plan 20 (4.5/4.6): keep the form open and say what went wrong inside it
+        const message = res.status === 409 && data.duplicate
+          ? `A version called "${payload.board_name}" already exists in this project. Use another name.`
+          : data.error || `The version could not be saved (${res.status}).`;
+        showError(message);
+        done();
+        return;
       }
+      const versionId = isEdit ? version.board_id : data.board_id;
+      let sectionWarning = "";
+      if (versionId && (pickedSection !== currentSection || (!isEdit && pickedSection !== "next"))) {
+        try {
+          await setVersionSection(projectId, versionId, pickedSection);
+        } catch (err) {
+          sectionWarning = `Version saved, but its section was not: ${err.message}`;
+        }
+      }
+      closeModal();
+      workspaceState.dateKey = null;
+      if (sectionWarning) {
+        showToast(sectionWarning, "warning", 8000);
+      } else if (data.update_date_saved === false) {
+        showToast("Version saved without its date. Run the Projects database migration to enable date grouping.", "warning", 8000);
+      } else {
+        showToast(isEdit ? "Version updated." : "Version created.", "success");
+      }
+      const { canManage, canCreateBoards, canManageTasks } = getProjectAccess();
+      await loadWorkspaceDates(projectId, canManage, canCreateBoards, canManageTasks);
     } catch (err) {
       console.error("Error saving version:", err);
-      alert("⚠️ Server error saving version.");
+      showError(err?.message ? `Could not reach the server: ${err.message}` : "Could not reach the server. Try again.");
+      done();
     }
   });
 }
@@ -5662,15 +5723,25 @@ async function createDefaultInternalCategories() {
   }
 }
 
-async function renderProjectsWorkspace(selectedId) {
+/** Plan 20 (5): which page the workspace is on. Projects (#/time-projects) shows Real-Time projects only;
+ *  Internal Works (#/time-internal-works) shows internal categories only. */
+function workspaceRouteFor(category) {
+  return category === "internal" ? "#/time-internal-works" : "#/time-projects";
+}
+
+async function renderProjectsWorkspace(selectedId, mode = workspaceState.category) {
   await fetchProjects();
   const appEl = document.getElementById("app-content");
   const { canManage, canCreateBoards } = getProjectAccess();
   wireVtabKeys();
 
-  // the category follows a deep-linked project; otherwise it is the last one used
+  // the page decides the category; a deep link to a project of the other kind moves to its own page
+  workspaceState.category = mode === "internal" ? "internal" : "realtime";
   const linked = selectedId ? projectsCache.find((p) => p.id === selectedId) : null;
-  if (linked) workspaceState.category = projectCategory(linked);
+  if (linked && projectCategory(linked) !== workspaceState.category) {
+    window.location.replace(`${workspaceRouteFor(projectCategory(linked))}?id=${encodeURIComponent(linked.id)}`);
+    return;
+  }
   const category = workspaceState.category;
   const inCategory = categoryProjects(category);
 
@@ -5698,12 +5769,13 @@ async function renderProjectsWorkspace(selectedId) {
     ? `#/time-projects?id=${encodeURIComponent(proj.id)}&tab=crm`
     : "";
 
+  const pageTitle = isInternal ? "Internal Works" : "Projects";
   appEl.innerHTML = getPageContentHTML(
-    "Projects",
+    pageTitle,
     `${PW_STYLES}
     <div class="vtab ${collapsed ? "rails-collapsed" : ""}">
       <div class="vt-topbar">
-        <div class="vt-topbar-title"><i class="fa-solid fa-diagram-project" style="color:var(--vt-accent)"></i><span title="${escapeHtml(proj?.name || "")}">${escapeHtml(proj?.name || "Projects")}</span></div>
+        <div class="vt-topbar-title"><i class="fa-solid fa-diagram-project" style="color:var(--vt-accent)"></i><span title="${escapeHtml(proj?.name || "")}">${escapeHtml(proj?.name || pageTitle)}</span></div>
         <label class="vt-search"><i class="fa-solid fa-magnifying-glass"></i><input id="vt-search" type="search" placeholder="Search tasks, versions, people" value="${escapeHtml(workspaceState.search)}" aria-label="Search tasks and versions" /></label>
         <div class="vt-toggle" role="group" aria-label="View">
           <button class="on" type="button" aria-pressed="true"><i class="fa-solid fa-table-list"></i> Table</button>
@@ -5724,9 +5796,6 @@ async function renderProjectsWorkspace(selectedId) {
             .map((p) => `<button class="vt-strip-dot ${p.id === pid ? "on" : ""}" data-id="${escapeHtml(p.id)}" title="${escapeHtml(p.name)}" style="border-left:3px solid ${projectColor(p.id)}">${escapeHtml(String(p.name || p.id).trim().slice(0, 2).toUpperCase())}</button>`)
             .join("")}</div>
           <div class="vt-rail-body">
-            <div class="vt-cat-tabs" role="tablist" aria-label="Project category">
-              ${CATEGORIES.map((c) => `<button class="vt-cat-tab ${c.key === category ? "on" : ""}" data-category="${c.key}" role="tab" aria-selected="${c.key === category}" title="${c.label}"><i class="fa-solid ${c.icon}"></i> ${c.label}</button>`).join("")}
-            </div>
             <div class="pw-project-filters" role="tablist" aria-label="Project status">
               <button class="pw-filter-btn ${workspaceState.projectFilter === "Active" ? "active" : ""}" data-filter="Active" role="tab" aria-selected="${workspaceState.projectFilter === "Active"}">Active <span class="pw-filter-count">${activeCount}</span></button>
               <button class="pw-filter-btn ${workspaceState.projectFilter === "Inactive" ? "active" : ""}" data-filter="Inactive" role="tab" aria-selected="${workspaceState.projectFilter === "Inactive"}">Inactive <span class="pw-filter-count">${inactiveCount}</span></button>
@@ -5771,17 +5840,6 @@ async function renderProjectsWorkspace(selectedId) {
       renderWorkspaceMain();
     }, 180);
   });
-  document.querySelectorAll(".vt-cat-tab").forEach((button) => {
-    button.addEventListener("click", () => {
-      const next = button.getAttribute("data-category");
-      if (next === workspaceState.category) return;
-      workspaceState.category = next;
-      writePref("category", next);
-      workspaceState.projectId = null;
-      workspaceState.dateKey = null;
-      renderProjectsWorkspace(null);
-    });
-  });
   document.querySelectorAll(".pw-filter-btn").forEach((button) => {
     button.addEventListener("click", () => {
       const nextFilter = button.getAttribute("data-filter");
@@ -5798,6 +5856,16 @@ async function renderProjectsWorkspace(selectedId) {
 // ==========================
 // Route entry point
 // ==========================
+/** Switching between Projects and Internal Works starts from that page's own last project. */
+function enterWorkspaceMode(mode) {
+  if (workspaceState.category !== mode) {
+    workspaceState.projectId = null;
+    workspaceState.dateKey = null;
+    workspaceData = null;
+  }
+  workspaceState.category = mode;
+}
+
 export const renderProjectsRoute = async () => {
   // Ensure we have projects from backend/local seed
   await fetchProjects();
@@ -5811,6 +5879,20 @@ export const renderProjectsRoute = async () => {
   if (id && (tab === "details" || tab === "contributors" || tab === "crm")) {
     renderProjectDetails(id, tab);
   } else {
-    await renderProjectsWorkspace(id || null);
+    enterWorkspaceMode("realtime");
+    await renderProjectsWorkspace(id || null, "realtime");
   }
+};
+
+/** Plan 20 (5): Internal Works page. Same workspace, internal categories only; Contributors and Insights
+ *  (tab=contributors / tab=details) open the same project pages as before. */
+export const renderInternalWorksRoute = async () => {
+  await fetchProjects();
+  const { id, tab = "" } = getQuery();
+  if (id && (tab === "details" || tab === "contributors")) {
+    renderProjectDetails(id, tab);
+    return;
+  }
+  enterWorkspaceMode("internal");
+  await renderProjectsWorkspace(id || null, "internal");
 };

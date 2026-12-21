@@ -103,7 +103,8 @@ export const renderModal = (
   submitIdOrButtons,
   size = "normal",
   buttonText = "Save",
-  onRender = null // ⭐ NEW CALLBACK
+  onRender = null, // ⭐ NEW CALLBACK
+  { closeOnOutside = true } = {} // plan 20 (4.7): false keeps a form open when the user clicks next to it
 ) => {
   const sizeClass = size === "large" ? "modal-large" : "";
   const container = document.getElementById("modal-container");
@@ -147,7 +148,7 @@ export const renderModal = (
     container.innerHTML = modalHTML;
 
     // ⭐ CLICK OUTSIDE CLOSES MODAL — SAFE PATCH
-    attachOutsideClickClose();
+    attachOutsideClickClose(closeOnOutside);
     // ⭐ Execute callback after DOM is ready
     if (typeof onRender === "function") {
       setTimeout(() => onRender(), 10);
@@ -189,7 +190,7 @@ export const renderModal = (
   container.innerHTML = modalHTML;
 
   // ⭐ CLICK OUTSIDE CLOSES MODAL — SAFE PATCH
-  attachOutsideClickClose();
+  attachOutsideClickClose(closeOnOutside);
   if (typeof onRender === "function") {
     setTimeout(() => onRender(), 10);
   }
@@ -204,17 +205,19 @@ export const closeModal = () => {
 /* ======================================================
    ⭐ SAFE PATCH — WORKS FOR ALL MODALS
    ====================================================== */
-function attachOutsideClickClose() {
+function attachOutsideClickClose(closeOnOutside = true) {
   const overlay = document.getElementById("modal-overlay");
   const modal = overlay?.querySelector(".modal");
   const closeBtns = overlay?.querySelectorAll(".modal-close-btn");
 
   if (!overlay || !modal) return;
 
-  // Close when clicking outside modal
-  overlay.addEventListener("click", (e) => {
-    if (!modal.contains(e.target)) closeModal();
-  });
+  // Close when clicking outside modal (unless the caller asked to keep it open)
+  if (closeOnOutside) {
+    overlay.addEventListener("click", (e) => {
+      if (!modal.contains(e.target)) closeModal();
+    });
+  }
 
   // Close when clicking X buttons
   closeBtns?.forEach((btn) => {

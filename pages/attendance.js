@@ -16,7 +16,7 @@ import {
 import { runWithSubmissionLoading } from '../utils/submissionLoading.js';
 import { exportTeamPayrollCSV } from '../features/payrollAttendance.js';
 import { holidayIconHTML, holidayTint } from '../utils/holidayIcons.js';
-import { attendancePillCode, attendancePillHTML, clearTaskCalendarCache, decorateAttendanceCalendar } from '../features/attendanceCalendar.js';
+import { attendanceCellClass, attendancePillCode, attendancePillHTML, clearTaskCalendarCache, decorateAttendanceCalendar } from '../features/attendanceCalendar.js';
 
 /** Set isLate from first check-in vs shift (independent of P/A/HL status). */
 const applyLateFlagsToAttendanceMap = (attendanceMap, employeeId, shiftRes) => {
@@ -411,8 +411,10 @@ export const renderAttendanceTrackerPage = async (mode) => {
             const holiday = holidaysByIso.get(iso);
             const holidayName = String(holiday?.row?.crc6f_holidayname || '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
             const showPill = !(isWeeklyOff && statusHTML.includes('status-do'));
+            // plan 20 (2): colour the whole box by status (P green, A red, HL amber, leave blue, DO grey)
+            const statusCls = attendanceCellClass(dayData, { isDayOff: !showPill });
             calendarCells.push(`
-                <div class="calendar-day ${isSelected ? 'selected' : ''} ${holiday ? 'has-holiday' : ''}" data-day="${i}" data-iso="${iso}"${holiday ? ` style="--hol-tint:${holiday.tint}"` : ''}>
+                <div class="calendar-day ${statusCls} ${isSelected ? 'selected' : ''} ${holiday ? 'has-holiday' : ''}" data-day="${i}" data-iso="${iso}"${holiday ? ` style="--hol-tint:${holiday.tint}"` : ''}>
                     <div class="day-header">${i}${showPill ? attendancePillHTML(attendancePillCode(dayData)) : ''}</div>
                     <div class="day-content">${statusHTML || '&nbsp;'}</div>
                     ${holiday ? `<div class="cal-holiday" title="${holidayName}">${holidayIconHTML(holiday.row, 'cal-holiday-icon')}<span>${holidayName}</span></div>` : ''}

@@ -18884,4 +18884,5 @@ if __name__ == '__main__':
     # scheduler threads run in BOTH processes, and the parent process never reloads
     # code on file save — causing "ghost" schedulers running stale logic forever.
     app.run(host='0.0.0.0', port=int(os.getenv('PORT', '5000')),
-            debug=os.getenv('FLASK_DEBUG', '').strip().lower() in ('1', 'true', 'yes'), use_reloader=False)
+            debug=os.getenv('FLASK_DEBUG', '').strip().lower() in ('1', 'true', 'yes'), use_reloader=False,
+            threaded=True)  # plan 20 (1): one slow request must not hold up every other page

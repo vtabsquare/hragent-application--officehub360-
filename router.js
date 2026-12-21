@@ -45,6 +45,8 @@ const loaders = {
   "/time-team-timesheet": async () => (await import('./pages/shared.js')).renderTeamTimesheetPage,
   "/time-clients": async () => (await import('./pages/shared.js')).renderTTClientsPage,
   "/time-projects": async () => (await import('./pages/projects.js')).renderProjectsRoute,
+  // plan 20 (5): Internal Works has its own page below Projects (same permission as Projects)
+  "/time-internal-works": async () => (await import('./pages/projects.js')).renderInternalWorksRoute,
   "/leave-tracker": async () => (await import('./pages/leaveTracker.js')).renderLeaveTrackerPage,
   "/leave-my": async () => (await import('./pages/leaveTracker.js')).renderLeaveTrackerPage,
   "/leave-team": async () => (await import('./pages/leaveTracker.js')).renderLeaveTrackerPage,

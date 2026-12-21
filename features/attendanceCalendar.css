@@ -80,3 +80,50 @@ body.dark-theme .cal-day-panel, [data-theme="dark"] .cal-day-panel { background:
   .cal-holiday span { display: none; }
   .cal-task { width: 6px; height: 6px; }
 }
+
+/* ------------------------------------------------------------------------------------------------
+   Plan 20 (2): the whole box is coloured by the day's status, not just the corner pill.
+   A 3px left border keeps the status visible while the box is hovered or selected.
+   ------------------------------------------------------------------------------------------------ */
+:root {
+  --att-p-bg: #e8f8ee;     --att-p-border: #86efac;
+  --att-a-bg: #fdecec;     --att-a-border: #fca5a5;
+  --att-hl-bg: #fff6e0;    --att-hl-border: #fcd34d;
+  --att-leave-bg: #eef4ff; --att-leave-border: #93c5fd;
+  --att-off-bg: #f1f5f9;   --att-off-border: #cbd5e1;
+}
+body.dark-theme, [data-theme="dark"] {
+  --att-p-bg: rgba(34, 197, 94, .14);      --att-p-border: rgba(34, 197, 94, .45);
+  --att-a-bg: rgba(248, 113, 113, .14);    --att-a-border: rgba(248, 113, 113, .45);
+  --att-hl-bg: rgba(251, 191, 36, .14);    --att-hl-border: rgba(251, 191, 36, .45);
+  --att-leave-bg: rgba(96, 165, 250, .14); --att-leave-border: rgba(96, 165, 250, .45);
+  --att-off-bg: rgba(148, 163, 184, .10);  --att-off-border: rgba(148, 163, 184, .35);
+}
+.my-attendance-grid .calendar-day.day-p     { background-color: var(--att-p-bg);     border-left: 3px solid var(--att-p-border); }
+.my-attendance-grid .calendar-day.day-a     { background-color: var(--att-a-bg);     border-left: 3px solid var(--att-a-border); }
+.my-attendance-grid .calendar-day.day-hl    { background-color: var(--att-hl-bg);    border-left: 3px solid var(--att-hl-border); }
+.my-attendance-grid .calendar-day.day-leave { background-color: var(--att-leave-bg); border-left: 3px solid var(--att-leave-border); }
+.my-attendance-grid .calendar-day.day-off   { background-color: var(--att-off-bg);   border-left: 3px solid var(--att-off-border); }
+.my-attendance-grid .calendar-day:is(.day-p, .day-a, .day-hl, .day-leave, .day-off):hover { filter: brightness(.97); }
+body.dark-theme .my-attendance-grid .calendar-day:is(.day-p, .day-a, .day-hl, .day-leave, .day-off):hover { filter: brightness(1.12); }
+
+/* a holiday stays the holiday colour: its tint wins over the status fill (the status keeps only its left border) */
+.my-attendance-grid .calendar-day.has-holiday { background-color: var(--surface-color, #fff); background-image: linear-gradient(color-mix(in srgb, var(--hol-tint, #f97316) 16%, transparent), color-mix(in srgb, var(--hol-tint, #f97316) 16%, transparent)); }
+
+/* legend chips get the same fills as the boxes */
+.my-attendance-grid ~ .attendance-legend .legend-code { border-radius: 6px; padding: 2px 6px; text-align: center; border-left: 3px solid transparent; }
+.my-attendance-grid ~ .attendance-legend .legend-code-p  { background: var(--att-p-bg);     border-left-color: var(--att-p-border); }
+.my-attendance-grid ~ .attendance-legend .legend-code-a  { background: var(--att-a-bg);     border-left-color: var(--att-a-border); }
+.my-attendance-grid ~ .attendance-legend .legend-code-hl { background: var(--att-hl-bg);    border-left-color: var(--att-hl-border); }
+.my-attendance-grid ~ .attendance-legend :is(.legend-code-cl, .legend-code-sl, .legend-code-co) { background: var(--att-leave-bg); border-left-color: var(--att-leave-border); }
+.my-attendance-grid ~ .attendance-legend .legend-code-do { background: var(--att-off-bg);   border-left-color: var(--att-off-border); }
+.my-attendance-grid ~ .attendance-legend .legend-code-inl { background: color-mix(in srgb, #f97316 16%, transparent); border-left-color: #f97316; }
+
+/* Plan 20 (3): one line under the calendar when task marks can't be shown */
+.cal-task-status { margin: 8px 0 0; font-size: 12px; color: var(--text-secondary, #64748b); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cal-task-status.is-error { color: var(--cal-overdue); }
+.cal-task-retry { border: 1px solid currentColor; background: transparent; color: inherit; border-radius: 6px; padding: 1px 8px; font-size: 12px; cursor: pointer; }
+
+@media (max-width: 640px) {
+  .my-attendance-grid .calendar-day:is(.day-p, .day-a, .day-hl, .day-leave, .day-off) { border-left-width: 2px; }
+}

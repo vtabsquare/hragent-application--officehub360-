@@ -65,6 +65,7 @@ export const getSidebarHTML = () => {
                 ${canViewTeamTimesheet ? '<li><a href="#/time-team-timesheet" class="nav-link" data-page="time-team-timesheet">My Team Timesheet</a></li>' : ''}
                 ${canViewApplication('time_clients') && isEnabled('CLIENTS_SECTION') ? '<li><a href="#/time-clients" class="nav-link" data-page="time-clients">Clients</a></li>' : ''}
                 ${canViewApplication('time_projects') ? '<li><a href="#/time-projects" class="nav-link" data-page="time-projects">Projects</a></li>' : ''}
+                ${canViewApplication('time_projects') ? '<li><a href="#/time-internal-works" class="nav-link" data-page="time-internal-works">Internal Works</a></li>' : ''}
             </ul>
         </li>` : ''}
         ${canViewAttendanceModule ? `

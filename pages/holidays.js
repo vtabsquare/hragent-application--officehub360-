@@ -433,7 +433,10 @@ function renderBulkUploadModal() {
       { id: 'hb-cancel', text: 'Cancel', className: 'btn-secondary modal-close-btn' },
       { id: 'hb-commit', text: 'Nothing to save', className: 'btn-primary' },
     ],
-    'large'
+    'large',
+    'Save',
+    null,
+    { closeOnOutside: false } // plan 20 (4.7): a stray click must not lose the uploaded preview
   );
 
   const input = document.getElementById('hb-file');

@@ -38,6 +38,16 @@ def _require_manager():
     return who
 
 
+def _require_version_editor():
+    """Plan 20 (4.2): the same people who see the Version button (canCreateBoards in pages/projects.js) may also
+    choose its section: admins, managers and team leads (L4)."""
+    import roles
+    who = callers.require_caller()
+    if not (who["is_admin"] or who["is_manager"] or who.get("level") == roles.TEAM_LEAD):
+        raise callers.NotAllowed("Only a team lead, manager or admin can change version sections.")
+    return who
+
+
 # ------------------------------------------------------------------ versions
 def _sections(project_code):
     try:
@@ -53,12 +63,14 @@ def list_versions(project_code):
     try:
         boards = _q(BOARDS, crc6f_projectid=project_code)
         stored = _sections(project_code)
-        tasks = project_rules.project_tasks(project_code)
+        by_board = {}  # plan 20 (1): one pass over the project's tasks instead of one pass per board
+        for t in project_rules.project_tasks(project_code):
+            by_board.setdefault(t.get("crc6f_boardid"), []).append(t)
         out = []
         for b in boards:
             bid = b.get("crc6f_boardid")
             meta = (stored or {}).get(bid) or {}
-            board_tasks = [t for t in tasks if t.get("crc6f_boardid") == bid]
+            board_tasks = by_board.get(bid, [])
             out.append({
                 "version_id": bid, "guid": b.get("crc6f_hr_projectdetailsid"), "name": b.get("crc6f_boardname") or bid,
                 "description": b.get("crc6f_description") or b.get("crc6f_boarddescription") or "",
@@ -83,7 +95,7 @@ def list_versions(project_code):
 def set_version_section(project_code, version_id):
     """{section_type, sort_order?}. Making one 'current' moves the previous current version to 'closed'."""
     try:
-        _require_manager()
+        _require_version_editor()
         if project_rules.project_category(project_code) == "internal":
             return _error("Internal projects have no versions.", 409)
         body = request.get_json(silent=True) or {}
@@ -206,6 +218,46 @@ def build_task_calendar(tasks, start, end, today=None):
     return days, items
 
 
+def _employee_aliases(employee):
+    """Full name and email of the employee, lower case, for tasks that were assigned by name or email."""
+    try:
+        from supabase_helper import EMPLOYEE_ENTITY
+        rows = _q(EMPLOYEE_ENTITY, crc6f_employeeid=employee)
+    except Exception:
+        rows = []
+    out = set()
+    for r in rows[:1]:
+        first, last = str(r.get("crc6f_firstname") or "").strip(), str(r.get("crc6f_lastname") or "").strip()
+        for value in (f"{first} {last}".strip(), r.get("crc6f_email"), r.get("crc6f_officialemail")):
+            if value and str(value).strip():
+                out.add(str(value).strip().lower())
+    return out
+
+
+def _tasks_for_employee(employee, aliases):
+    """Plan 20 (1): ask the database only for tasks whose assignee text mentions this person, instead of reading
+    the whole task table on every month. The exact check is still done in Python afterwards."""
+    from dataverse_helper import query_records_filtered
+    digits = employee[3:] if employee.upper().startswith("EMP") else employee
+    terms = {employee, f"EMP-{digits}"} | {a for a in aliases if len(a) >= 3}
+    seen, out = set(), []
+    for term in terms:
+        safe = term.replace("%", "")  # "_" is a one-letter wildcard here; the exact check below still applies
+        for t in query_records_filtered(project_rules.TASKS, "crc6f_assignedto", "ilike", f"%{safe}%") or []:
+            key = t.get("crc6f_hr_taskdetailsid") or t.get("crc6f_taskid") or id(t)
+            if key not in seen:
+                seen.add(key)
+                out.append(t)
+    return out
+
+
+def _hidden_project_ids():
+    """IDs of deleted or inactive projects only (statecode != 0), not every project column."""
+    from dataverse_helper import query_records_filtered
+    rows = query_records_filtered(project_rules.PROJECTS, "statecode", "neq", 0, select="crc6f_projectid,statecode")
+    return {str(p.get("crc6f_projectid")) for p in rows or [] if int(p.get("statecode") or 0) != 0}
+
+
 @bp_projects_extra.route("/my-tasks/calendar", methods=["GET"])
 def my_tasks_calendar():
     """?from=YYYY-MM-DD&to=YYYY-MM-DD[&employee_id=] - a manager may ask for their own team."""
@@ -215,9 +267,10 @@ def my_tasks_calendar():
         start, end = _d(request.args.get("from")), _d(request.args.get("to"))
         if not start or not end or end < start or (end - start).days > 62:
             return _error("from and to are required (YYYY-MM-DD, at most 62 days apart).", 400)
-        hidden = {str(p.get("crc6f_projectid")) for p in _q(project_rules.PROJECTS) if int(p.get("statecode") or 0) != 0}
-        tasks = [t for t in _q(project_rules.TASKS)
-                 if project_rules.assigned_to_matches(t.get("crc6f_assignedto"), employee)
+        hidden = _hidden_project_ids()
+        aliases = _employee_aliases(employee)
+        tasks = [t for t in _tasks_for_employee(employee, aliases)
+                 if project_rules.assigned_to_matches(t.get("crc6f_assignedto"), employee, aliases)
                  and str(t.get("crc6f_projectid")) not in hidden]
         days, items = build_task_calendar(tasks, start, end)
         return jsonify({"success": True, "employee_id": employee, "from": start.isoformat(), "to": end.isoformat(),

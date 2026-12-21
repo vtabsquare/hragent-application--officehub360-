@@ -269,6 +269,37 @@ def _is_missing_column_error(response_obj, column_name):
     except Exception:
         return False
 
+
+def _readable_error(response_obj, fallback="The version could not be saved."):
+    """Plan 20 (4.5): a short message for the user instead of the raw database reply. The full reply is logged."""
+    text = getattr(response_obj, "text", "") or ""
+    try:
+        current_app.logger.error("[project_boards] save failed (%s): %s", getattr(response_obj, "status_code", "?"), text[:2000])
+    except Exception:
+        pass
+    body = {}
+    try:
+        body = response_obj.json() or {}
+    except Exception:
+        try:
+            import json as _json
+            body = _json.loads(text) if text.strip().startswith("{") else {}
+        except Exception:
+            body = {}
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict):
+            body = {**body, **err}
+        parts = [str(body.get(k)).strip() for k in ("message", "details", "hint") if body.get(k)]
+        if parts:
+            msg = " ".join(dict.fromkeys(parts))
+            if "duplicate key" in msg.lower():
+                return "A version with this name or ID already exists. Use another name and try again."
+            return msg[:300]
+    if text and len(text) < 200 and not text.lstrip().startswith("<"):
+        return text
+    return fallback
+
 def dv_url(path):
     return f"{DATAVERSE_BASE}{DATAVERSE_API}{path}"
 
@@ -475,7 +506,8 @@ def add_board(project_code):
         }
 
         payload = {k: v for k, v in payload.items() if v not in ("", None)}
-        update_date_saved = F_UPDATE_DATE not in payload
+        # Plan 20 (4.4): True when a date was given; set to False only if the column had to be dropped below.
+        update_date_saved = bool(body.get("update_date"))
 
         url = f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_BOARDS}"
         res = get_dataverse_session().post(url, headers=hdr, json=payload, timeout=15)
@@ -494,7 +526,7 @@ def add_board(project_code):
         if res.status_code in (200, 201, 204):
             return jsonify({"success": True, "message": "Board added", "board_id": board_id, "update_date_saved": update_date_saved}), 201
         else:
-            return jsonify({"success": False, "error": res.text}), 400
+            return jsonify({"success": False, "error": _readable_error(res)}), 400
 
     except Exception as e:
         current_app.logger.exception("Error adding board")
@@ -531,7 +563,7 @@ def update_board(guid):
 
         url = f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_BOARDS}({guid})"
         res = get_dataverse_session().patch(url, headers=hdr, json=data, timeout=15)
-        update_date_saved = F_UPDATE_DATE not in data
+        update_date_saved = True  # plan 20 (4.4): only False when the column had to be dropped below
         missing_optional_fields = [
             field for field in (F_STATUS, F_UPDATE_DATE)
             if field in data and _is_missing_column_error(res, field)
@@ -547,7 +579,7 @@ def update_board(guid):
         if res.status_code in (200, 204):
             return jsonify({"success": True, "message": "Board updated", "update_date_saved": update_date_saved}), 200
         else:
-            return jsonify({"success": False, "error": res.text}), 400
+            return jsonify({"success": False, "error": _readable_error(res, "The version could not be updated.")}), 400
 
     except Exception as e:
         current_app.logger.exception("Error updating board")

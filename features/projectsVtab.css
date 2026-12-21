@@ -210,3 +210,9 @@ body.dark-theme .vtab .pw-version-block, [data-theme="dark"] .vtab .pw-version-b
   body.vtab-printing .vt-task-name { -webkit-line-clamp: unset; display: block; word-break: normal; }
   body.vtab-printing .pw-version-block { break-inside: avoid; }
 }
+
+/* Plan 20: errors shown inside the version modal, and a retry when a project can't be loaded */
+.vt-form-error { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid #fca5a5; background: #fdecec; color: #991b1b; font-size: 13px; line-height: 1.4; }
+body.dark-theme .vt-form-error { background: rgba(248, 113, 113, .14); border-color: rgba(248, 113, 113, .45); color: #fecaca; }
+.vt-load-error p { margin: 0 0 10px; }
+.vt-load-error .vt-btn { display: inline-flex; align-items: center; gap: 6px; }

@@ -60,9 +60,21 @@ def parse_assignees(value):
     return out
 
 
-def assigned_to_matches(value, employee_id) -> bool:
-    """Exact ID match (EMP001 never matches EMP0012)."""
-    return callers.emp_id(employee_id) in parse_assignees(value)
+def assigned_to_matches(value, employee_id, aliases=None) -> bool:
+    """Exact ID match (EMP001 never matches EMP0012). Plan 20 (3): when aliases (the employee's full name and email,
+    lower case) are given, a token that holds no ID at all also matches on an exact, case-insensitive name or email.
+    A token like 'EMP002:Asha' is judged on its ID only, so a namesake never matches."""
+    if callers.emp_id(employee_id) in parse_assignees(value):
+        return True
+    if not aliases:
+        return False
+    wanted = {str(a).strip().lower() for a in aliases if str(a or "").strip()}
+    for token in str(value or "").split(","):
+        token = token.strip()
+        head = token.split(":", 1)[0].strip()
+        if token and not _ID_RX.match(head) and token.lower() in wanted:
+            return True
+    return False
 
 
 # ------------------------------------------------------------------ projects
