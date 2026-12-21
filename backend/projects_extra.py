@@ -174,9 +174,9 @@ def _d(value):
 
 def build_task_calendar(tasks, start, end, today=None):
     """Per date: {completed, overdue, due, active} task ids, plus the task list. Rules:
-    completed -> its completedon date; due -> its due date while open and not overdue; overdue -> only when the due
-    date is before today and the task isn't done (marked on the due date and on today); active -> each day from
-    start to due/completion (multi-day bar)."""
+    completed -> its completedon date; due -> its due date while open and not overdue; overdue -> only on its due date
+    when the due date is before today and the task isn't done; active -> each day from start to due for open tasks
+    whose due date is in/after the visible range."""
     today = today or datetime.now().date()
     days = {}
 
@@ -201,13 +201,11 @@ def build_task_calendar(tasks, start, end, today=None):
             mark(completed, "completed", tid)
         elif overdue:
             mark(due, "overdue", tid)
-            mark(today, "overdue", tid)
         elif due:
             mark(due, "due", tid)
-        stop = completed if done else (due if due and due >= today else today)
-        if begin and stop and stop > begin:
+        if not done and begin and due and due > begin and due >= start:
             d = max(begin, start)
-            while d <= min(stop, end):
+            while d <= min(due, end):
                 mark(d, "active", tid)
                 d += timedelta(days=1)
         items.append({"task_id": tid, "guid": t.get("crc6f_hr_taskdetailsid"), "name": t.get("crc6f_taskname"),
@@ -275,6 +273,73 @@ def my_tasks_calendar():
         days, items = build_task_calendar(tasks, start, end)
         return jsonify({"success": True, "employee_id": employee, "from": start.isoformat(), "to": end.isoformat(),
                         "days": days, "tasks": items}), 200
+    except callers.NotAllowed as no:
+        return no.response()
+    except Exception as e:
+        return _error(str(e), 500)
+
+
+@bp_projects_extra.route("/my-projects/calendar", methods=["GET"])
+def my_projects_calendar():
+    """?from=YYYY-MM-DD&to=YYYY-MM-DD[&employee_id=] - projects the employee contributes to or manages,
+    whose start/end range overlaps the requested span."""
+    try:
+        who = callers.require_caller()
+        employee = callers.act_for(request.args.get("employee_id") or who["employee_id"])
+        start, end = _d(request.args.get("from")), _d(request.args.get("to"))
+        if not start or not end or end < start or (end - start).days > 62:
+            return _error("from and to are required (YYYY-MM-DD, at most 62 days apart).", 400)
+
+        aliases = _employee_aliases(employee)
+        contrib_rows = _q(project_rules.CONTRIBUTORS, crc6f_employeeid=employee)
+        member_pids = {str(r.get("crc6f_projectid") or "") for r in contrib_rows if r.get("crc6f_projectid")}
+
+        all_projects = _q(project_rules.PROJECTS)
+        items = []
+        for p in all_projects:
+            if int(p.get("statecode") or 0) != 0:
+                continue
+            status = str(p.get("crc6f_projectstatus") or "Active").strip()
+            if status.lower() in ("cancelled", "canceled", "deleted"):
+                continue
+            pid = str(p.get("crc6f_projectid") or "")
+            if not pid:
+                continue
+            mgr = str(p.get("crc6f_manager") or "").strip()
+            is_member = pid in member_pids or project_rules.assigned_to_matches(mgr, employee, aliases)
+            if not is_member:
+                continue
+
+            p_start = _d(p.get("crc6f_startdate"))
+            p_end = _d(p.get("crc6f_enddate"))
+            if not p_start:
+                continue
+            is_active = status.lower() == "active"
+            is_ongoing = is_active and p_end is None
+            effective_end = p_end or (end if is_active else p_start)
+            if effective_end < start or p_start > end:
+                continue
+
+            items.append({
+                "project_id": pid,
+                "name": p.get("crc6f_projectname") or pid,
+                "category": project_rules.project_category(p),
+                "status": status,
+                "client": p.get("crc6f_client") or "",
+                "manager": mgr,
+                "start_date": p_start.isoformat(),
+                "end_date": p_end.isoformat() if p_end else None,
+                "is_ongoing": is_ongoing,
+            })
+
+        items.sort(key=lambda x: (x["start_date"], x["project_id"]))
+        return jsonify({
+            "success": True,
+            "employee_id": employee,
+            "from": start.isoformat(),
+            "to": end.isoformat(),
+            "projects": items,
+        }), 200
     except callers.NotAllowed as no:
         return no.response()
     except Exception as e:

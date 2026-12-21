@@ -24,7 +24,8 @@ def test_done_the_day_it_was_created_is_green_that_day():
 
 def test_overdue_only_after_the_due_date():
     days = calendar([t("B", "In Progress", due="2026-12-15"), t("C", "In Progress", due="2026-12-18")])
-    assert days["2026-12-15"]["overdue"] == ["B"] and days["2026-12-17"]["overdue"] == ["B"]
+    assert days["2026-12-15"]["overdue"] == ["B"]
+    assert "B" not in days.get("2026-12-17", {}).get("overdue", [])  # Option A: overdue stays on its due date
     assert days["2026-12-18"]["due"] == ["C"]
     assert "C" not in sum((d["overdue"] for d in days.values()), [])  # due tomorrow, unfinished today: not red
 

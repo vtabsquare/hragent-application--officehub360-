@@ -21,12 +21,18 @@ const fallbackHosted = '';
 // non-prod subdomains like testsite.officeportal.vtabsquare.com fell through
 // to localhost:5000 and broke fetches from the browser.
 const _host = (typeof window !== 'undefined' && window.location && window.location.hostname) || '';
+const _port = (typeof window !== 'undefined' && window.location && window.location.port) || '';
 const _isLocal = _host === 'localhost' || _host === '127.0.0.1' || _host === '';
-const sameOrigin = (!_isLocal && typeof window !== 'undefined' && window.location)
+const _isViteDev = _isLocal && /^300\d$/.test(_port);
+const sameOrigin = ((!_isLocal || _isViteDev) && typeof window !== 'undefined' && window.location)
   ? window.location.origin
   : '';
 
-export const API_BASE_URL = (envApi || runtimeApi || fallbackHosted || sameOrigin || 'http://localhost:5000').replace(/\/$/, '');
+export const API_BASE_URL = (
+  _isViteDev
+    ? window.location.origin
+    : (envApi || runtimeApi || fallbackHosted || sameOrigin || 'http://localhost:5000')
+).replace(/\/$/, '');
 
 export const apiBase = API_BASE_URL;
 

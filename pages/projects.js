@@ -4717,9 +4717,7 @@ function renderProjectRows(selectedId, canManage) {
           <span class="pw-dot ${projectStatusClass(status)}"></span>
           <div class="pw-project-row-text">
             <div class="pw-project-name" title="${name}">${name}</div>
-            <div class="pw-project-meta" title="${escapeHtml(p.manager || p.id)}">${escapeHtml(p.manager || p.id)}</div>
           </div>
-          ${count === undefined ? "" : `<span class="vt-count" title="${count} ${count === 1 ? "task" : "tasks"}">${count}</span>`}
         </div>
         ${canManage
           ? `<div class="pw-project-row-actions">
@@ -4729,6 +4727,7 @@ function renderProjectRows(selectedId, canManage) {
             </div>`
           : ""
         }
+        ${count === undefined ? "" : `<span class="vt-count" title="${count} ${count === 1 ? "task" : "tasks"}">${count}</span>`}
       </div>`;
     })
     .join("");
@@ -4827,9 +4826,9 @@ async function loadWorkspaceDates(projectId) {
   lastWorkspaceBoards = boards;
   const tasks = Array.isArray(tasksResult) ? tasksResult : [];
   projectTaskCounts.set(projectId, tasks.length);
-  const countBadge = document.querySelector(`.pw-project-row[data-id="${CSS.escape(projectId)}"] .pw-project-row-main`);
+  const countBadge = document.querySelector(`.pw-project-row[data-id="${CSS.escape(projectId)}"]`);
   if (countBadge && !countBadge.querySelector(".vt-count")) {
-    countBadge.insertAdjacentHTML("beforeend", `<span class="vt-count">${tasks.length}</span>`);
+    countBadge.insertAdjacentHTML("beforeend", `<span class="vt-count" title="${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}">${tasks.length}</span>`);
   }
 
   // versions = boards + section (current / next / closed)
@@ -4981,19 +4980,18 @@ function renderWorkspaceMain() {
           <h2 title="${escapeHtml(project.name)}">${escapeHtml(project.name || project.id)}</h2>
           <div class="vt-header-sub">
             <span class="vt-pill">${category === "internal" ? "Internal work" : "Real-time project"}</span>
-            ${project.manager ? `<span><i class="fa-solid fa-user-tie"></i> ${escapeHtml(project.manager)}</span>` : ""}
             <span class="vt-pill"><i class="fa-regular fa-calendar"></i> ${datePill}</span>
             <span>${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}${category === "realtime" ? ` · ${workspaceData.boards.length} ${workspaceData.boards.length === 1 ? "version" : "versions"}` : ""}</span>
           </div>
         </div>
         <div class="vt-header-actions">
           <a class="vt-btn" href="#/time-projects?id=${encodeURIComponent(project.id)}&tab=contributors"><i class="fa-solid fa-users"></i> Contributors</a>
-          <a class="vt-btn" href="#/time-projects?id=${encodeURIComponent(project.id)}&tab=details"><i class="fa-solid fa-chart-simple"></i> Insights</a>
+          <button class="vt-btn ${readPref("insightsHidden", false) ? "" : "is-active"}" id="vt-toggle-insights" type="button" aria-expanded="${readPref("insightsHidden", false) ? "false" : "true"}" aria-controls="vt-insights-panel"><i class="fa-solid fa-chart-simple"></i> Insights</button>
           ${category === "realtime" && canCreateBoards ? '<button class="vt-btn" id="vt-add-version" type="button"><i class="fa-solid fa-code-branch"></i> Version</button>' : ""}
           ${canManageTasks ? '<button class="vt-btn primary" id="vt-add-task" type="button"><i class="fa-solid fa-plus"></i> New Task</button>' : ""}
         </div>
       </div>
-      ${kpiHTML(kpis, category)}
+      <div class="vt-insights-wrap" id="vt-insights-panel"${readPref("insightsHidden", false) ? " hidden" : ""}>${kpiHTML(kpis, category)}</div>
     </div>`;
 
   const notices = [];
@@ -5036,6 +5034,16 @@ function renderWorkspaceMain() {
 
   mainBody.innerHTML = `<div class="vt-main-scroll">${header}${notices.map((n) => `<div class="vt-notice">${n}</div>`).join("")}${body}</div>`;
   wireVersionBlocks(workspaceData.projectId, canManage, canManageTasks);
+  document.getElementById("vt-toggle-insights")?.addEventListener("click", (e) => {
+    const panel = document.getElementById("vt-insights-panel");
+    if (!panel) return;
+    const hide = !panel.hidden;
+    panel.hidden = hide;
+    writePref("insightsHidden", hide);
+    const btn = e.currentTarget;
+    btn.classList.toggle("is-active", !hide);
+    btn.setAttribute("aria-expanded", String(!hide));
+  });
   document.getElementById("vt-add-version")?.addEventListener("click", () => showVersionModal(workspaceData.projectId));
   document.getElementById("vt-add-task")?.addEventListener("click", () => {
     const current = versions.find((v) => v.section_type === "current" && !v.loose) || versions.find((v) => !v.loose);
@@ -5591,19 +5599,46 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
   dueDate.min = today;
   let getSelectedContributors = () => [];
 
-  fetch(`${PROJECTS_API}/${encodeURIComponent(projectId)}/contributors`)
-    .then((res) => {
-      if (!res.ok) throw new Error("Could not load project contributors.");
-      return res.json();
-    })
-    .then((data) => {
-      const contributors = (data.contributors || []).map((person) => ({
-        id: person.employee_id || person.employeeId,
-        name: person.employee_name || person.employeeName || person.employee_id || person.employeeId || "",
-      })).filter((person) => person.id && person.name);
+  const loadAssignees = internal
+    ? listAllEmployees().then((res) => {
+        const list = Array.isArray(res) ? res : (res?.items || res?.employees || []);
+        return list
+          .filter((emp) => isActiveEmployee(emp))
+          .map((emp) => {
+            const id = emp.employee_id || emp.id || emp.employeeId || emp.crc6f_employeeid || "";
+            const name =
+              emp.name ||
+              emp.fullName ||
+              emp.full_name ||
+              `${emp.first_name || emp.firstName || emp.crc6f_firstname || ""} ${emp.last_name || emp.lastName || emp.crc6f_lastname || ""}`.trim() ||
+              id;
+            return { id, name };
+          })
+          .filter((person) => person.id && person.name);
+      })
+    : fetch(`${PROJECTS_API}/${encodeURIComponent(projectId)}/contributors`)
+        .then((res) => {
+          if (!res.ok) throw new Error("Could not load project contributors.");
+          return res.json();
+        })
+        .then((data) =>
+          (data.contributors || [])
+            .map((person) => ({
+              id: person.employee_id || person.employeeId,
+              name: person.employee_name || person.employeeName || person.employee_id || person.employeeId || "",
+            }))
+            .filter((person) => person.id && person.name)
+        );
+
+  loadAssignees
+    .then((contributors) => {
       if (!contributors.length) {
         const hint = document.getElementById("pw-contributors-hint");
-        if (hint) hint.textContent = "Add contributors to this project before assigning tasks.";
+        if (hint) {
+          hint.textContent = internal
+            ? "No active employees found."
+            : "Add contributors to this project before assigning tasks.";
+        }
         return;
       }
       const picker = initMultiSelect("pw-assigned-to", contributors);
@@ -5621,7 +5656,7 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
     const title = document.getElementById("pw-task-name").value.trim();
     const selectedContributors = getSelectedContributors();
     if (!title) return showToast("Enter a task name.", "warning");
-    if (!selectedContributors.length) return showToast("Select at least one project contributor.", "warning");
+    if (!selectedContributors.length) return showToast(internal ? "Select at least one employee." : "Select at least one project contributor.", "warning");
     if (dueDate.value && dueDate.value < today) return showToast("Due date cannot be before today.", "warning");
     const versionSelect = document.getElementById("pw-task-version");
     const payload = {
@@ -5666,8 +5701,29 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
   });
 }
 
-function railsCollapsed() {
-  return Boolean(readPref("railsCollapsed", false));
+function railCollapsed(rail) {
+  const legacy = Boolean(readPref("railsCollapsed", false));
+  const saved = readPref(`${rail}RailCollapsed`, null);
+  return saved === null ? legacy : Boolean(saved);
+}
+
+function updateRailChevron(root, rail, isCollapsed) {
+  const icon = root.querySelector(`.vt-collapse[data-rail="${rail}"] i`);
+  if (icon) icon.className = `fa-solid ${isCollapsed ? "fa-chevron-right" : "fa-chevron-left"}`;
+}
+
+function toggleRail(rail) {
+  const root = document.querySelector(".vtab");
+  if (!root) return;
+  if (window.matchMedia("(max-width: 1180px)").matches) {
+    root.classList.toggle("drawer-open");
+    return;
+  }
+  const cls = rail === "dates" ? "dates-collapsed" : "projects-collapsed";
+  const next = !root.classList.contains(cls);
+  root.classList.toggle(cls, next);
+  writePref(`${rail}RailCollapsed`, next);
+  updateRailChevron(root, rail, next);
 }
 
 function toggleRails() {
@@ -5677,12 +5733,14 @@ function toggleRails() {
     root.classList.toggle("drawer-open");
     return;
   }
-  const next = !root.classList.contains("rails-collapsed");
-  root.classList.toggle("rails-collapsed", next);
+  const next = !(root.classList.contains("projects-collapsed") && root.classList.contains("dates-collapsed"));
+  root.classList.toggle("projects-collapsed", next);
+  root.classList.toggle("dates-collapsed", next);
+  writePref("projectsRailCollapsed", next);
+  writePref("datesRailCollapsed", next);
   writePref("railsCollapsed", next);
-  root.querySelectorAll(".vt-collapse i").forEach((i) => {
-    i.className = `fa-solid ${next ? "fa-chevron-right" : "fa-chevron-left"}`;
-  });
+  updateRailChevron(root, "projects", next);
+  updateRailChevron(root, "dates", next);
 }
 
 function wireVtabKeys() {
@@ -5762,8 +5820,14 @@ async function renderProjectsWorkspace(selectedId, mode = workspaceState.categor
   const proj = projectsCache.find((p) => p.id === pid);
   const activeCount = inCategory.filter((p) => normalizeProjectStatus(p.status) === "Active").length;
   const inactiveCount = inCategory.length - activeCount;
-  const collapsed = railsCollapsed();
-  const chevron = collapsed ? "fa-chevron-right" : "fa-chevron-left";
+  const projCollapsed = railCollapsed("projects");
+  const datesCollapsed = railCollapsed("dates");
+  const projChevron = projCollapsed ? "fa-chevron-right" : "fa-chevron-left";
+  const datesChevron = datesCollapsed ? "fa-chevron-right" : "fa-chevron-left";
+  const collapsedClasses = [
+    projCollapsed ? "projects-collapsed" : "",
+    datesCollapsed ? "dates-collapsed" : "",
+  ].filter(Boolean).join(" ");
   const isInternal = category === "internal";
   const boardLink = proj && !isInternal
     ? `#/time-projects?id=${encodeURIComponent(proj.id)}&tab=crm`
@@ -5773,7 +5837,7 @@ async function renderProjectsWorkspace(selectedId, mode = workspaceState.categor
   appEl.innerHTML = getPageContentHTML(
     pageTitle,
     `${PW_STYLES}
-    <div class="vtab ${collapsed ? "rails-collapsed" : ""}">
+    <div class="vtab ${collapsedClasses}">
       <div class="vt-topbar">
         <div class="vt-topbar-title"><i class="fa-solid fa-diagram-project" style="color:var(--vt-accent)"></i><span title="${escapeHtml(proj?.name || "")}">${escapeHtml(proj?.name || pageTitle)}</span></div>
         <label class="vt-search"><i class="fa-solid fa-magnifying-glass"></i><input id="vt-search" type="search" placeholder="Search tasks, versions, people" value="${escapeHtml(workspaceState.search)}" aria-label="Search tasks and versions" /></label>
@@ -5789,7 +5853,7 @@ async function renderProjectsWorkspace(selectedId, mode = workspaceState.categor
           <div class="pw-col-head">
             <h3><i class="fa-solid fa-layer-group" style="color:#4f46e5"></i> <span class="vt-label">${isInternal ? "Categories" : "Projects"}</span></h3>
             ${canManage ? `<button id="pw-add-project" class="pw-link-btn" type="button"><i class="fa-solid fa-plus"></i> New</button>` : ""}
-            <button class="vt-collapse" type="button" title="Collapse or expand the side panels ( [ )" aria-label="Collapse or expand the side panels"><i class="fa-solid ${chevron}"></i></button>
+            <button class="vt-collapse" data-rail="projects" type="button" title="Collapse or expand the projects panel" aria-label="Collapse or expand the projects panel"><i class="fa-solid ${projChevron}"></i></button>
           </div>
           <div class="vt-strip-icons">${visibleProjects
             .slice(0, 20)
@@ -5808,7 +5872,7 @@ async function renderProjectsWorkspace(selectedId, mode = workspaceState.categor
           <div class="pw-col-head">
             <h3><i class="fa-regular fa-calendar" style="color:#4f46e5"></i> <span class="vt-label">Dates</span></h3>
             ${canCreateBoards && !isInternal && pid ? '<button id="pw-add-date" class="pw-link-btn" type="button"><i class="fa-solid fa-plus"></i> Date</button>' : ""}
-            <button class="vt-collapse" type="button" title="Collapse or expand the side panels ( [ )" aria-label="Collapse or expand the side panels"><i class="fa-solid ${chevron}"></i></button>
+            <button class="vt-collapse" data-rail="dates" type="button" title="Collapse or expand the dates panel" aria-label="Collapse or expand the dates panel"><i class="fa-solid ${datesChevron}"></i></button>
           </div>
           <div class="vt-strip-icons" id="vt-date-strip"></div>
           <div class="vt-rail-body">
@@ -5830,7 +5894,7 @@ async function renderProjectsWorkspace(selectedId, mode = workspaceState.categor
   document.getElementById("vt-default-cats")?.addEventListener("click", createDefaultInternalCategories);
   document.getElementById("vt-export")?.addEventListener("click", exportWorkspacePdf);
   document.getElementById("vt-refresh")?.addEventListener("click", () => renderProjectsWorkspace(workspaceState.projectId));
-  document.querySelectorAll(".vt-collapse").forEach((b) => b.addEventListener("click", toggleRails));
+  document.querySelectorAll(".vt-collapse").forEach((b) => b.addEventListener("click", () => toggleRail(b.getAttribute("data-rail") || "projects")));
   let searchTimer = null;
   document.getElementById("vt-search")?.addEventListener("input", (e) => {
     clearTimeout(searchTimer);

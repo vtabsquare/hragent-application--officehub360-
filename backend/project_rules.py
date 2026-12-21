@@ -132,8 +132,8 @@ def check_can_remove_contributor(project_code, employee_id):
 
 
 def check_assignees(project_code, assigned_to, previous=None):
-    """Every newly assigned person must be an active contributor of the project. People already on the task
-    (previous) are not checked again, so existing tasks keep working."""
+    """Every newly assigned person must be an active employee. For Real-Time projects they must also be a contributor
+    of the project; Internal Works tasks allow assigning any active employee directly."""
     import employee_scope
     wanted = parse_assignees(assigned_to)
     before = set(parse_assignees(previous))
@@ -143,6 +143,8 @@ def check_assignees(project_code, assigned_to, previous=None):
     inactive = [e for e in new if employee_scope.is_inactive(e)]
     if inactive:
         raise RuleError(f"Employee is inactive: {', '.join(inactive)}.", 400, code="EMPLOYEE_INACTIVE")
+    if project_category(project_code) == "internal":
+        return wanted
     members = contributor_ids(project_code)
     outsiders = [e for e in new if e not in members]
     if outsiders:

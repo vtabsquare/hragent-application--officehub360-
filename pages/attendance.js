@@ -16,7 +16,7 @@ import {
 import { runWithSubmissionLoading } from '../utils/submissionLoading.js';
 import { exportTeamPayrollCSV } from '../features/payrollAttendance.js';
 import { holidayIconHTML, holidayTint } from '../utils/holidayIcons.js';
-import { attendanceCellClass, attendancePillCode, attendancePillHTML, clearTaskCalendarCache, decorateAttendanceCalendar } from '../features/attendanceCalendar.js';
+import { attendanceCellClass, attendancePillCode, attendancePillHTML, clearTaskCalendarCache, decorateAttendanceCalendar, formatHoursShort } from '../features/attendanceCalendar.js';
 
 /** Set isLate from first check-in vs shift (independent of P/A/HL status). */
 const applyLateFlagsToAttendanceMap = (attendanceMap, employeeId, shiftRes) => {
@@ -116,7 +116,7 @@ export const renderAttendanceTrackerPage = async (mode) => {
     const monthName = date.toLocaleString('default', { month: 'long' });
     const year = date.getFullYear();
 
-    const getStatusCellHTML = (dayData, isHoliday = false, isWeeklyOff = false) => {
+    const getStatusCellHTML = (dayData, isHoliday = false, isWeeklyOff = false, { hidePillText = false } = {}) => {
         // A weekly-off day (Saturday for mon-fri employees, Sundays for everyone)
         // should show DO unless the employee actually has activity that day
         // (a real check-in, an approved/pending leave, or a present/half status).
@@ -198,9 +198,13 @@ export const renderAttendanceTrackerPage = async (mode) => {
             const extraLine = extraParts.length
                 ? `<div class="status-hl-half">${extraParts.join(' ')}</div>`
                 : '';
-            content = `<div class="status-hl-text" title="${leaveTooltip}">HL</div>${extraLine}`;
+            content = hidePillText
+                ? extraLine
+                : `<div class="status-hl-text" title="${leaveTooltip}">HL</div>${extraLine}`;
         } else if (EOP) {
-            content = `${status} (EOP)`;
+            content = hidePillText ? '(EOP)' : `${status} (EOP)`;
+        } else if (hidePillText && !leaveType) {
+            content = '';
         }
 
         const pendingOverlay = pendingLeaves.length
@@ -375,9 +379,15 @@ export const renderAttendanceTrackerPage = async (mode) => {
         const myAttendance = state.attendanceData[normalizedUserId] || state.attendanceData[state.user.id] || {};
         const myWorkWeek = normalizeWorkWeek(myAttendance.workWeek || 'mon-sat');
         const month = date.getMonth();
-        const firstDayIndex = new Date(year, month, 1).getDay(); // Sunday = 0
+        const firstDayIndex = (new Date(year, month, 1).getDay() + 6) % 7; // Monday = 0, Sunday = 6
+        const shortMonth = date.toLocaleString('default', { month: 'short' });
 
         const calendarCells = [];
+        let presentDays = 0;
+        let totalPresentHours = 0;
+        let presentDaysWithHours = 0;
+        let leaveDays = 0;
+        let dayOffDays = 0;
 
         for (let i = 0; i < firstDayIndex; i++) {
             calendarCells.push('<div class="calendar-day empty"></div>');
@@ -405,22 +415,74 @@ export const renderAttendanceTrackerPage = async (mode) => {
             const isSelected = i === state.selectedAttendanceDay;
             const isHoliday = isHolidayDate(year, month, i);
             const isWeeklyOff = isWeeklyOffDate(year, month, i, myWorkWeek);
-            const statusHTML = getStatusCellHTML(dayData, isHoliday, isWeeklyOff);
+            const rawStatusHTML = getStatusCellHTML(dayData, isHoliday, isWeeklyOff);
 
             const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
             const holiday = holidaysByIso.get(iso);
             const holidayName = String(holiday?.row?.crc6f_holidayname || '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
-            const showPill = !(isWeeklyOff && statusHTML.includes('status-do'));
+            const showPill = !(isWeeklyOff && rawStatusHTML.includes('status-do'));
+            const isInlHoliday = Boolean(holiday) && rawStatusHTML.includes('status-inl');
+            const pillCode = showPill ? attendancePillCode(dayData) : '';
+            const cornerPill = pillCode || (isInlHoliday ? 'INL' : '');
+            const statusHTML = pillCode
+                ? getStatusCellHTML(dayData, isHoliday, isWeeklyOff, { hidePillText: true })
+                : (isInlHoliday ? '' : rawStatusHTML);
             // plan 20 (2): colour the whole box by status (P green, A red, HL amber, leave blue, DO grey)
             const statusCls = attendanceCellClass(dayData, { isDayOff: !showPill });
+
+            // KPI aggregation (uses already-loaded attendance data)
+            if (!showPill) {
+                dayOffDays++;
+            } else if (dayData?.leaveType) {
+                leaveDays++;
+            } else if (String(dayData?.status || '').toUpperCase() === 'P') {
+                presentDays++;
+                if (typeof dayData?.duration === 'number' && Number.isFinite(dayData.duration) && dayData.duration > 0 && dayData.duration <= 24) {
+                    totalPresentHours += dayData.duration;
+                    presentDaysWithHours++;
+                }
+            }
+
+            const hrsLabel = pillCode === 'P' ? formatHoursShort(dayData?.duration) : '';
+            const cornerPillHTML = pillCode === 'P' && hrsLabel
+                ? `<span class="att-pill att-pill-p att-pill-hours" title="Present (${hrsLabel})">P · ${hrsLabel}</span>`
+                : attendancePillHTML(cornerPill);
+
+            const bodyHTML = holiday
+                ? `<div class="cal-holiday-hero" title="${holidayName}">
+                        <span class="cal-holiday-badge">${holidayIconHTML(holiday.row, 'cal-holiday-icon')}</span>
+                        <span class="cal-holiday-title">${holidayName}</span>
+                   </div>`
+                : !showPill
+                    ? `<div class="att-do-body">DO (Day Off) - Weekend</div>`
+                    : `<div class="day-content">${statusHTML || '&nbsp;'}</div>`;
+
             calendarCells.push(`
                 <div class="calendar-day ${statusCls} ${isSelected ? 'selected' : ''} ${holiday ? 'has-holiday' : ''}" data-day="${i}" data-iso="${iso}"${holiday ? ` style="--hol-tint:${holiday.tint}"` : ''}>
-                    <div class="day-header">${i}${showPill ? attendancePillHTML(attendancePillCode(dayData)) : ''}</div>
-                    <div class="day-content">${statusHTML || '&nbsp;'}</div>
-                    ${holiday ? `<div class="cal-holiday" title="${holidayName}">${holidayIconHTML(holiday.row, 'cal-holiday-icon')}<span>${holidayName}</span></div>` : ''}
+                    <div class="day-header"><span class="att-day-label">${shortMonth} ${i}</span>${cornerPillHTML}</div>
+                    ${bodyHTML}
                 </div>
             `);
         }
+
+        while (calendarCells.length % 7 !== 0) {
+            calendarCells.push('<div class="calendar-day empty"></div>');
+        }
+
+        const weekRowsHTML = [];
+        for (let i = 0; i < calendarCells.length; i += 7) {
+            weekRowsHTML.push(`
+                <div class="att-week-row" data-week="${i / 7}">
+                    <div class="att-week-cells">${calendarCells.slice(i, i + 7).join('')}</div>
+                    <div class="att-week-bars" aria-label="Task timelines"></div>
+                </div>
+            `);
+        }
+
+        const avgHoursText = presentDaysWithHours > 0
+            ? `Avg: ${(totalPresentHours / presentDaysWithHours).toFixed(1)}h/day`
+            : 'No hours logged';
+        const holidayDays = holidaysByIso.size;
 
         const yearMonth = `${year}-${String(month + 1).padStart(2, '0')}`;
 
@@ -574,25 +636,80 @@ export const renderAttendanceTrackerPage = async (mode) => {
         }).join('') || `<tr><td colspan="4" class="placeholder-text">No recent check-in data</td></tr>`;
 
         return `
-            <div class="my-attendance-grid">
-                <div class="calendar-header">Sun</div>
-                <div class="calendar-header">Mon</div>
-                <div class="calendar-header">Tue</div>
-                <div class="calendar-header">Wed</div>
-                <div class="calendar-header">Thu</div>
-                <div class="calendar-header">Fri</div>
-                <div class="calendar-header">Sat</div>
-                ${calendarCells.join('')}
-            </div>
-            <div class="attendance-legend">
-                <div class="legend-item"><span class="legend-code legend-code-p">P</span><span>Present</span></div>
-                <div class="legend-item"><span class="legend-code legend-code-a">A</span><span>Absent</span></div>
-                <div class="legend-item"><span class="legend-code legend-code-hl">HL</span><span>HL – Half Leave</span></div>
-                <div class="legend-item"><span class="legend-code legend-code-cl">CL</span><span>Casual leave</span></div>
-                <div class="legend-item"><span class="legend-code legend-code-sl">SL</span><span>Sick leave</span></div>
-                <div class="legend-item"><span class="legend-code legend-code-co">CO</span><span>Comp off</span></div>
-                <div class="legend-item"><span class="legend-code legend-code-do">DO</span><span>Weekly day off</span></div>
-                <div class="legend-item"><span class="legend-code legend-code-inl">INL</span><span>Indian national holiday</span></div>
+            <div class="att-timeline-shell">
+                <div class="att-kpi-strip">
+                    <div class="att-kpi-card">
+                        <span class="att-kpi-icon is-p"><i class="fa-solid fa-circle-check"></i></span>
+                        <div class="att-kpi-meta">
+                            <span class="att-kpi-label">Present</span>
+                            <strong class="att-kpi-value">${presentDays} Day${presentDays === 1 ? '' : 's'}</strong>
+                            <span class="att-kpi-sub">${avgHoursText}</span>
+                        </div>
+                    </div>
+                    <div class="att-kpi-card">
+                        <span class="att-kpi-icon is-leave"><i class="fa-regular fa-calendar-minus"></i></span>
+                        <div class="att-kpi-meta">
+                            <span class="att-kpi-label">Leaves</span>
+                            <strong class="att-kpi-value">${leaveDays} Day${leaveDays === 1 ? '' : 's'}</strong>
+                            <span class="att-kpi-sub">CL / SL / CO</span>
+                        </div>
+                    </div>
+                    <div class="att-kpi-card">
+                        <span class="att-kpi-icon is-hol"><i class="fa-solid fa-umbrella-beach"></i></span>
+                        <div class="att-kpi-meta">
+                            <span class="att-kpi-label">Indian Holidays</span>
+                            <strong class="att-kpi-value">${holidayDays} Day${holidayDays === 1 ? '' : 's'}</strong>
+                            <span class="att-kpi-sub">${shortMonth} ${year}</span>
+                        </div>
+                    </div>
+                    <div class="att-kpi-card">
+                        <span class="att-kpi-icon is-off"><i class="fa-regular fa-calendar"></i></span>
+                        <div class="att-kpi-meta">
+                            <span class="att-kpi-label">Days Off (DO)</span>
+                            <strong class="att-kpi-value">${dayOffDays} Day${dayOffDays === 1 ? '' : 's'}</strong>
+                            <span class="att-kpi-sub">Weekends</span>
+                        </div>
+                    </div>
+                    <div class="att-kpi-card">
+                        <span class="att-kpi-icon is-tasks"><i class="fa-solid fa-diagram-project"></i></span>
+                        <div class="att-kpi-meta">
+                            <span class="att-kpi-label">Projects</span>
+                            <strong class="att-kpi-value" id="att-kpi-tasks-value">—</strong>
+                            <span class="att-kpi-sub" id="att-kpi-tasks-sub">Loading…</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="att-split-legend">
+                    <div class="att-legend-col">
+                        <div class="att-legend-heading">Attendance Status (Cell Outlines)</div>
+                        <div class="att-outline-legend">
+                            <span class="att-outline-item"><span class="att-outline-box is-p"></span><span><strong>Present</strong><small>P – Hours Worked</small></span></span>
+                            <span class="att-outline-item"><span class="att-outline-box is-a"></span><span><strong>Absent / Leave</strong><small>A / CL / SL / CO</small></span></span>
+                            <span class="att-outline-item"><span class="att-outline-box is-off"></span><span><strong>DO</strong><small>Day Off / Weekend</small></span></span>
+                            <span class="att-outline-item"><span class="att-outline-box is-hol"></span><span><strong>Holiday</strong><small>Indian National</small></span></span>
+                        </div>
+                    </div>
+                    <div class="att-legend-col">
+                        <div class="att-legend-heading">Project Timelines (Start – End Dates)</div>
+                        <div class="att-task-legend-list">
+                            <span class="att-legend-empty">Loading projects…</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="my-attendance-grid att-timeline-grid">
+                    <div class="att-week-header">
+                        <div class="calendar-header">Mon</div>
+                        <div class="calendar-header">Tue</div>
+                        <div class="calendar-header">Wed</div>
+                        <div class="calendar-header">Thu</div>
+                        <div class="calendar-header">Fri</div>
+                        <div class="calendar-header is-weekend">Sat (DO)</div>
+                        <div class="calendar-header is-weekend">Sun (DO)</div>
+                    </div>
+                    ${weekRowsHTML.join('')}
+                </div>
             </div>
             
             <!-- Holiday section will be loaded dynamically -->
