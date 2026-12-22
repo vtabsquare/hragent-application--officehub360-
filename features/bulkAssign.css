@@ -1,0 +1,39 @@
+/* 22 plan (feature A): bulk add contributors, bulk assign tasks. Also the shared look of the v1.2 pop-ups. */
+.v12 { --v-ink: var(--text-primary, #172033); --v-sub: var(--text-secondary, #64748b); --v-card: var(--surface-color, #fff); --v-soft: var(--surface-alt, #f7f9fc); --v-line: var(--border-color, #e4e9f2); --v-accent: var(--primary-color, #4f46e5); --v-accent-soft: rgba(99, 102, 241, .12); --v-green: #15803d; --v-red: #c62828; color: var(--v-ink); font-size: 14px; }
+body.dark-theme .v12, [data-theme="dark"] .v12 { --v-ink: #e8edf7; --v-sub: #b4c0d6; --v-card: #141c2f; --v-soft: #1a2338; --v-line: rgba(148, 163, 184, .25); --v-green: #4ade80; --v-red: #fca5a5; }
+/* the app's pop-ups have no background of their own, and the top menu lies over tall ones */
+.modal:has(.v12) { background: var(--surface-color, #fff); box-shadow: 0 24px 60px rgba(15, 23, 42, .3); }
+body.dark-theme .modal:has(.v12), [data-theme="dark"] .modal:has(.v12) { background: #141c2f; }
+body.top-nav .modal-overlay:has(.v12) { z-index: 1400; }
+.modal:has(.v12) .modal-header { margin-bottom: 0; }
+.v12 h4 { margin: 16px 0 8px; font-size: 13px; font-weight: 700; color: var(--v-ink); }
+.v12 h4:first-child { margin-top: 0; }
+.v12 small, .v12 .v-sub { color: var(--v-sub); font-size: 12px; }
+.v12 input[type="search"], .v12 input[type="text"], .v12 input[type="date"], .v12 input[type="time"], .v12 input[type="number"], .v12 select { height: 36px; border: 1px solid var(--v-line); border-radius: 8px; padding: 0 10px; background: var(--v-card); color: var(--v-ink); font: inherit; font-size: 13px; max-width: 100%; }
+.v12 input[type="checkbox"], .v12 input[type="radio"] { width: 16px; height: 16px; margin: 0; flex: 0 0 auto; accent-color: var(--v-accent); }
+.v12 :is(input, select, button):focus-visible { outline: 2px solid var(--v-accent); outline-offset: 1px; }
+.v-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.v-row > label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.v-grow { flex: 1 1 200px; min-width: 0; }
+.v-list { border: 1px solid var(--v-line); border-radius: 10px; overflow-y: auto; max-height: 240px; margin-top: 8px; }
+.v-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--v-line); cursor: pointer; font-size: 13px; }
+.v-item:last-child { border-bottom: 0; }
+.v-item:hover { background: var(--v-soft); }
+.v-item.is-off { cursor: default; opacity: .7; }
+.v-item-main { flex: 1; min-width: 0; }
+.v-item-main strong, .v-item-main span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v-item-main strong { font-weight: 600; }
+.v-item-main span { color: var(--v-sub); font-size: 12px; }
+.v-pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--v-accent-soft); color: var(--v-accent); white-space: nowrap; }
+.v-people { max-height: 132px; }
+.v-empty { padding: 18px; text-align: center; color: var(--v-sub); font-size: 13px; }
+.v-error { margin-top: 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--v-red); color: var(--v-red); font-size: 13px; }
+.v-result { margin: 0; padding: 0; list-style: none; }
+.v-result li { padding: 8px 0; border-bottom: 1px solid var(--v-line); font-size: 13px; }
+.v-result li:last-child { border-bottom: 0; }
+@media (max-width: 600px) { .v-row { align-items: stretch; } .v-row > select, .v-row > .v-grow { flex: 1 1 100%; } }
+/* these have a display of their own, which would win over the hidden attribute */
+:is(#pj-mode-field, #ctr-add, #ctr-bulk, #ctr-assign, .vt-btn, .vt-insights-wrap)[hidden] { display: none !important; }
+.v12 .v-row > select, .v12 .v-row > label > select, .v12 .v-row > label > input[type="date"] { width: auto; }
+.v12 .v-row > label:has(> select, > input[type="date"]) { white-space: nowrap; }
+@media (max-width: 600px) { .v12 .v-row > select { width: 100%; } }

@@ -10,6 +10,7 @@ const MENU_ITEMS = {
     'time-my-tasks': ['fa-list-check', 'Your assigned work'],
     'time-my-timesheet': ['fa-calendar-week', 'Weekly hours and submit'],
     'time-team-timesheet': ['fa-people-group', 'Review team hours'],
+    'time-summary': ['fa-chart-pie', 'Tasks and meetings compared'],
     'time-clients': ['fa-handshake', 'Client directory'],
     'time-projects': ['fa-diagram-project', 'Projects and boards'],
     'attendance-my': ['fa-user-check', 'Your monthly record'],

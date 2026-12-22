@@ -303,7 +303,7 @@ def my_projects_calendar():
             if status.lower() in ("cancelled", "canceled", "deleted"):
                 continue
             pid = str(p.get("crc6f_projectid") or "")
-            if not pid:
+            if not pid or pid == "INT-MEETINGS":  # 22 plan: only holds meeting time, never shown as a project
                 continue
             mgr = str(p.get("crc6f_manager") or "").strip()
             is_member = pid in member_pids or project_rules.assigned_to_matches(mgr, employee, aliases)

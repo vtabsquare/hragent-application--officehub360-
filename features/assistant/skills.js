@@ -9,6 +9,7 @@ import { fetchEmployeeLeaves } from '../leaveApi.js';
 import { computeIsLateForShift, minCheckInTime, formatAttendanceDisplayTime } from '../shiftLate.js';
 import { getTotalSecondsToday, isCheckedIn } from '../attendanceRenderer.js';
 import { activeTimer, empId, fetchLogs, projectBreakdown } from '../homeL1.js';
+import { meetingSeconds, refreshMeetings, runningMeeting } from '../dailyMeetings.js';
 import { activeTaskSeconds, detect, hm, mondayOf, runningSegment, ymd } from '../timeTrackerAgent.js';
 import { actions, timerButton } from './actions.js';
 import { longRun, warningSkills } from './warnings.js';
@@ -132,6 +133,15 @@ async function holiday() {
 
 async function running() {
     const active = activeTimer();
+    await refreshMeetings();
+    const meeting = runningMeeting();
+    if (meeting) {
+        return {
+            text: `“${meeting.name}” is running. Your task timer waits until the meeting is over.`,
+            rows: [['Meeting time so far', hm(meetingSeconds(meeting))]],
+            buttons: [link('Open My Tasks', '#/time-my-tasks')],
+        };
+    }
     if (!active) {
         const tasks = await openTasks();
         if (!tasks.length) return { text: 'No task timer is running, and you have no open tasks to start.' };

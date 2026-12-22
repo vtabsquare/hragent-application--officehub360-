@@ -1,0 +1,48 @@
+/* 22 plan (B1): daily meetings. Colours come from .v12 in bulkAssign.css. */
+.dm { background: var(--v-card); border: 1px solid var(--v-line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+.dm [hidden], .v12 [hidden] { display: none !important; }
+.dm-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.dm-head h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--v-ink); display: flex; align-items: center; gap: 8px; }
+.dm-head h3 i { color: var(--v-accent); font-size: 13px; }
+.dm-tools, .dm-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.dm-list { list-style: none; margin: 0; padding: 0; }
+.dm-row { display: grid; grid-template-columns: 78px minmax(0, 1fr) minmax(130px, auto) minmax(190px, auto); align-items: center; gap: 12px; padding: 7px 8px; border-top: 1px solid var(--v-line); }
+.dm-row.is-live { background: var(--v-accent-soft); border-radius: 8px; border-top-color: transparent; }
+.dm-row.is-live + .dm-row { border-top-color: transparent; }
+.dm-time { font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dm-name { min-width: 0; }
+.dm-name strong { display: block; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-state { font-size: 13px; }
+.dm-state small { display: block; }
+.dm-actions { justify-content: flex-end; }
+.dm-live { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.dm-live i { width: 8px; height: 8px; border-radius: 50%; background: var(--v-green); }
+.dm-done { color: var(--v-green); font-weight: 600; }
+.dm-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; max-width: 100%; padding: 5px 11px; border: 1px solid var(--v-line); border-radius: 8px; background: var(--v-card); color: var(--v-ink); font: 600 12.5px/1.3 inherit; font-family: inherit; cursor: pointer; }
+.dm-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-btn:hover:not(:disabled) { border-color: var(--v-accent); }
+.dm-btn:disabled { opacity: .55; cursor: default; }
+.dm-btn.start { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.dm-btn.stop { background: #c62828; border-color: #c62828; color: #fff; }
+.dm-resume { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 8px; border-radius: 8px; background: var(--v-soft); border: 1px solid var(--v-line); font-size: 13px; }
+.dm-note { margin: 0; font-size: 13px; color: var(--v-sub); }
+.dm-manage { max-height: 380px; }
+.v-item.is-static { cursor: default; flex-wrap: wrap; }
+.v-item.is-static .v-item-main { flex: 1 1 240px; }
+.v-item.is-static .v-item-main span { white-space: normal; }
+.dm-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dm-form label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; }
+.dm-form .wide { grid-column: 1 / -1; }
+.dm-gap { margin-top: 12px; }
+.dm-people { margin-top: 8px; }
+.dm.is-compact { padding: 10px 14px; }
+.dm.is-compact .dm-row { padding: 5px 6px; }
+.dm.is-compact .dm-name { display: flex; align-items: baseline; gap: 10px; }
+.dm.is-compact .dm-name small { flex: 0 0 auto; }
+.dm.is-compact .dm-btn { min-height: 28px; padding: 3px 10px; }
+@media (max-width: 760px) {
+  .dm-row { grid-template-columns: 74px minmax(0, 1fr); gap: 6px 10px; }
+  .dm-state, .dm-actions { grid-column: 2; justify-content: flex-start; }
+  .dm.is-compact .dm-name { display: block; }
+  .dm-form { grid-template-columns: 1fr; }
+}

@@ -443,6 +443,12 @@ _PK_MAP = {
     "crc6f_hr_projectversions": "crc6f_hr_projectversionid",
     "crc6f_holiday_upload_batches": "batch_id",
     "crc6f_permission_compensation_log": "id",
+    # 22 plan (v1.2) tables
+    "crc6f_meetings": "id",
+    "crc6f_meeting_days": "id",
+    "crc6f_meeting_sessions": "id",
+    "crc6f_checklist_items": "id",
+    "crc6f_checklist_completions": "id",
     "crc6f_hr_taskdetailses": "crc6f_hr_taskdetailsid",
     "crc6f_hr_projectcontributorses": "crc6f_hr_projectcontributorsid",
     "crc6f_hr_timesheetlogs": "crc6f_hr_timesheetlogid",

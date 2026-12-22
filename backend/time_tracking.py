@@ -1,6 +1,6 @@
 from flask import Blueprint, request, jsonify
 from datetime import datetime, timezone, timedelta
-import os, json, traceback, re
+import os, json, traceback, re, threading
 from dataverse_helper import get_access_token, update_record, create_record, get_employee_name, get_employee_email, get_l2_l3_emails, get_dataverse_session
 from mail_app import send_email
 import callers
@@ -84,6 +84,15 @@ def _fetch_projects_index(project_ids, headers):
                 pass
     return existing, status_by_id, inactive
 
+# 22 plan (v1.2): meeting time is kept under this hidden internal project, always Non-billable
+MEETING_PROJECT = "INT-MEETINGS"
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def ist_today():
+    return datetime.now(IST).date()
+
+
 TIMESHEET_RPT_MAP = {
     "createdon": "crc6f_RPT_createdon",
     "modifiedon": "crc6f_RPT_modifiedon",
@@ -105,6 +114,8 @@ def get_billing_type_for_contributor(employee_id: str, project_id: str) -> str:
     """Return the billing type ('Billable' or 'Non-Billable') for an employee
     on a specific project, as stored in crc6f_hr_projectcontributorses.
     Falls back to 'Billable' if the lookup fails or no record is found."""
+    if str(project_id or "").strip().upper() == MEETING_PROJECT:
+        return "Non-billable"
     if not employee_id or not project_id:
         return "Billable"
     try:
@@ -134,6 +145,9 @@ LOGS_FILE = os.path.join(DATA_DIR, "timesheet_logs.json")
 TS_ENTRIES_FILE = os.path.join(DATA_DIR, "timesheet_entries.json")
 
 os.makedirs(DATA_DIR, exist_ok=True)
+
+# The entry and log files are read, changed and written back; one request at a time may do that.
+_FILE_LOCK = threading.RLock()
 
 
 def _read_entries():
@@ -185,171 +199,85 @@ def _fetch_task_meta_by_guid(task_guid: str) -> dict:
 
 def _punch_timesheet_for_stopped_entry(rec: dict):
     """
-    After auto-checkout stops a time entry, call this to write the elapsed time
-    into the Dataverse timesheet log — exactly the same as the manual stop flow.
-    rec must have: task_guid, user_id, start, end
+    After the server stops a time entry (checkout, or a meeting that starts), write the elapsed time to the
+    timesheet, exactly as the manual stop does. rec must have: task_guid, user_id, start, end.
+    Returns the task's details, or {} when there was nothing to write.
     """
     try:
         uid = str(rec.get("user_id") or "").strip().upper()
         task_guid = str(rec.get("task_guid") or "").strip()
         start_iso = rec.get("start") or ""
         end_iso = rec.get("end") or ""
-
         if not uid or not task_guid or not start_iso or not end_iso:
-            print(f"[AUTO-CHECKOUT] Skipping timesheet punch – missing fields: {rec}")
-            return
+            print("[AUTO-CHECKOUT] Skipping timesheet punch - missing fields")
+            return {}
 
         start_dt = datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
         end_dt = datetime.fromisoformat(end_iso.replace("Z", "+00:00"))
-        elapsed_seconds = int((end_dt - start_dt).total_seconds())
-
-        if elapsed_seconds <= 0:
-            print(f"[AUTO-CHECKOUT] Skipping timesheet punch – elapsed={elapsed_seconds}s for {uid} task={task_guid}")
-            return
-
-        # Look up task details from Dataverse
         meta = _fetch_task_meta_by_guid(task_guid)
-        task_id = meta.get("task_id") or ""
-        task_name = meta.get("task_name") or task_id or task_guid
-        project_id = meta.get("project_id") or ""
-
-        # Calculate work_date in local IST (same timezone as the scheduler)
-        # Use end time as the work date anchor (the checkout moment)
-        work_date = end_dt.astimezone(timezone.utc).strftime("%Y-%m-%d")
-
-        billing_type = get_billing_type_for_contributor(uid, project_id)
-
-        token = get_access_token()
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "OData-Version": "4.0",
-        }
-
-        hours_worked = round(elapsed_seconds / 3600, 4)
-        payload = {
-            "crc6f_employeeid": uid,
-            "crc6f_projectid": project_id,
-            "crc6f_taskid": task_id,
-            "crc6f_taskguid": task_guid,
-            "crc6f_taskname": task_name,
-            "crc6f_hoursworked": hours_worked,
-            "crc6f_workdescription": "",
-            "crc6f_approvalstatus": "Pending",
-            "crc6f_billingtype": billing_type,
-            "crc6f_workdate": work_date,
-        }
-        payload = {k: v for k, v in payload.items() if v is not None and v != ""}
-
-        # Check for existing Dataverse record for this (employee, task, date) and upsert
-        safe_emp = uid.replace("'", "''")
-        safe_date = work_date.replace("'", "''")
-        filter_parts = [
-            f"crc6f_employeeid eq '{safe_emp}'",
-            f"crc6f_workdate ge '{safe_date}'",
-            f"crc6f_workdate le '{safe_date}'",
-        ]
-        if project_id:
-            filter_parts.append(f"crc6f_projectid eq '{project_id.replace(chr(39), chr(39)*2)}'")
-        if task_id:
-            filter_parts.append(f"crc6f_taskid eq '{task_id.replace(chr(39), chr(39)*2)}'")
-        elif task_guid:
-            filter_parts.append(f"crc6f_taskguid eq '{task_guid.replace(chr(39), chr(39)*2)}'")
-
-        lookup_url = (
-            f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs"
-            f"?$filter={' and '.join(filter_parts)}&$select=crc6f_hr_timesheetlogid,crc6f_hoursworked&$top=1"
-        )
-        lookup_resp = get_dataverse_session().get(lookup_url, headers=headers, timeout=15)
-        dv_saved = False
-        dv_id = None
-
-        if lookup_resp.status_code == 200:
-            existing = lookup_resp.json().get("value", [])
-            if existing:
-                row = existing[0]
-                dv_id = row.get("crc6f_hr_timesheetlogid")
-                prev_hours = float(row.get("crc6f_hoursworked") or 0)
-                merged_hours = round(prev_hours + hours_worked, 4)
-                patch_url = f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs({dv_id})"
-                patch_resp = get_dataverse_session().patch(
-                    patch_url,
-                    headers=headers,
-                    json={"crc6f_hoursworked": merged_hours},
-                    timeout=15,
-                )
-                dv_saved = patch_resp.status_code in (200, 204)
-                print(f"[AUTO-CHECKOUT] PATCH timesheet {uid} task={task_id} date={work_date} -> {merged_hours}h status={patch_resp.status_code}")
-            else:
-                post_url = f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs"
-                post_resp = get_dataverse_session().post(post_url, headers=headers, json=payload, timeout=15)
-                dv_saved = post_resp.status_code in (200, 201, 204)
-                print(f"[AUTO-CHECKOUT] POST timesheet {uid} task={task_id} date={work_date} -> {hours_worked}h status={post_resp.status_code}")
-
-        # Always write to local logs as a safety net (even if Dataverse succeeds)
-        logs = _read_logs()
-        found = False
-        for r in logs:
-            if (
-                r.get("employee_id") == uid
-                and _same_task_identity(r.get("task_guid"), r.get("task_id"), task_guid, task_id)
-                and r.get("work_date") == work_date
-            ):
-                r["seconds"] = int(r.get("seconds") or 0) + elapsed_seconds
-                r["dv_id"] = dv_id or r.get("dv_id")
-                r["sync_pending"] = not dv_saved
-                found = True
-                break
-        if not found:
-            logs.append({
-                "id": f"LOG-AUTO-{int(datetime.now().timestamp()*1000)}",
-                "employee_id": uid,
-                "project_id": project_id,
-                "task_guid": task_guid or None,
-                "task_id": task_id or None,
-                "task_name": task_name,
-                "seconds": elapsed_seconds,
-                "work_date": work_date,
-                "description": "",
-                "dv_id": dv_id,
-                "sync_pending": not dv_saved,
-                "last_sync_error": "" if dv_saved else "Auto-checkout Dataverse write failed",
-                "created_at": _now_iso(),
-            })
-        _write_logs(logs)
-        print(f"[AUTO-CHECKOUT] Timesheet punch complete: {uid} task={task_id} {elapsed_seconds}s -> {work_date} dv_saved={dv_saved}")
-
+        details = {"task_guid": task_guid, "task_id": meta.get("task_id") or "",
+                   "task_name": meta.get("task_name") or meta.get("task_id") or task_guid,
+                   "project_id": meta.get("project_id") or ""}
+        # one row per India day, so work that ends at or after midnight keeps its own date
+        segments = _split_session_by_day(int(start_dt.timestamp() * 1000), int(end_dt.timestamp() * 1000), -330) \
+            if end_dt > start_dt else []
+        for work_date, seconds in segments:
+            save_timesheet_segment(uid, work_date, seconds, project_id=details["project_id"],
+                                   task_id=details["task_id"], task_guid=task_guid, task_name=details["task_name"])
+        return details
     except Exception as e:
         print(f"[AUTO-CHECKOUT] _punch_timesheet_for_stopped_entry failed (non-blocking): {e}")
         traceback.print_exc()
+        return {}
+
+
+def stop_running_tasks(user_id, stop_iso=None):
+    """Stop this person's running task timer(s) and save the time. Returns the details of the stopped tasks."""
+    uid = str(user_id or "").strip().upper()
+    if not uid:
+        return []
+    stop_value = stop_iso or _now_iso()
+    with _FILE_LOCK:
+        entries = _read_entries()
+        stopped = [rec for rec in entries
+                   if str(rec.get("user_id") or "").strip().upper() == uid and not rec.get("end")]
+        for rec in stopped:
+            rec["end"] = stop_value
+            rec["punched"] = True  # the server saves this time, so the browser's own copy of it is not added again
+        if stopped:
+            _write_entries(entries)
+    return [_punch_timesheet_for_stopped_entry(rec) or {"task_guid": rec.get("task_guid")} for rec in stopped]
 
 
 def stop_active_task_entries_for_user(user_id, stop_iso=None):
-    """Force-stop all active task entries for a user and punch their time into the timesheet."""
-    uid = str(user_id or "").strip().upper()
-    if not uid:
-        return {"stopped": 0}
-
-    entries = _read_entries()
-    stopped = 0
-    stop_value = stop_iso or _now_iso()
-    stopped_entries = []
-
-    for rec in entries:
-        rec_uid = str(rec.get("user_id") or "").strip().upper()
-        if rec_uid == uid and not rec.get("end"):
-            rec["end"] = stop_value
+    """Force-stop everything this person has running, a task or a daily meeting, and save the time.
+    Every kind of checkout calls this."""
+    stopped = len(stop_running_tasks(user_id, stop_iso))
+    try:
+        import meetings
+        if meetings.stop_running_for(user_id, stop_iso):
             stopped += 1
-            stopped_entries.append(dict(rec))  # snapshot for timesheet punch
-
-    if stopped:
-        _write_entries(entries)
-        # Punch each stopped task's time into the timesheet (same as manual checkout)
-        for stopped_rec in stopped_entries:
-            _punch_timesheet_for_stopped_entry(stopped_rec)
-
+    except Exception as e:  # a meeting problem never blocks a checkout
+        print(f"[MEETINGS] Could not stop the meeting at checkout: {type(e).__name__}")
     return {"stopped": stopped}
+
+
+def _skip_saved_part(user_id, task_guid, start_ms, end_ms):
+    """The start of the part of this session that the server has not saved itself. When the server stopped the timer
+    (a meeting or a checkout), the browser may still send the same minutes a moment later."""
+    uid = str(user_id or "").strip().upper()
+    for rec in _read_entries():
+        if not rec.get("punched") or str(rec.get("user_id") or "").strip().upper() != uid \
+                or rec.get("task_guid") != task_guid:
+            continue
+        try:
+            began = datetime.fromisoformat(rec["start"]).timestamp() * 1000
+            ended = datetime.fromisoformat(str(rec["end"]).replace("Z", "+00:00")).timestamp() * 1000
+        except Exception:
+            continue
+        if abs(began - start_ms) <= 120000:
+            start_ms = max(start_ms, min(ended, end_ms))
+    return int(start_ms)
 
 
 def _read_logs():
@@ -881,7 +809,7 @@ def set_exact_log():
         if role == "l1":
             return jsonify({"success": False, "error": "forbidden"}), 403
 
-        hours_worked = round(seconds / 3600, 2)
+        hours_worked = round(seconds / 3600, 4)
         hours_worked_val = hours_worked
         manual_marker = "[MANUAL]"
         desc_for_save = description
@@ -976,6 +904,9 @@ def set_exact_log():
             }
             if project_id:
                 create_data["crc6f_projectid"] = project_id
+            if project_id.upper() == MEETING_PROJECT:
+                import meetings
+                create_data.update(meetings.log_columns(task_id))
             if task_id:
                 create_data["crc6f_taskid"] = task_id
             if task_guid:
@@ -1449,24 +1380,32 @@ def start_timer():
     if not task_guid or not user_id:
         return jsonify({"success": False, "error": "task_guid and user_id required"}), 400
 
-    entries = _read_entries()
-    # stop any other active entries for this user (single active guard)
-    changed = False
-    now_iso = _now_iso()
-    for e in entries:
-        if e.get("user_id") == user_id and not e.get("end"):
-            e["end"] = now_iso
-            changed = True
-    new_entry = {
-        "id": f"TE-{int(datetime.now().timestamp()*1000)}",
-        "task_guid": task_guid,
-        "user_id": user_id,
-        "start": now_iso,
-        "end": None,
-    }
-    entries.append(new_entry)
-    _write_entries(entries)
-    return jsonify({"success": True, "entry": new_entry})
+    # one timer per person: a running meeting is stopped and saved first (22 plan)
+    import meetings
+    stopped_meeting = None
+    with meetings.person_lock(user_id):  # so a meeting can't start by itself halfway through this
+        try:
+            stopped_meeting = meetings.stop_running_for(user_id)
+        except Exception as e:
+            print(f"[MEETINGS] Could not stop the meeting for a task: {type(e).__name__}")
+
+        with _FILE_LOCK:
+            entries = _read_entries()
+            # stop any other active entries for this user (single active guard)
+            now_iso = _now_iso()
+            for e in entries:
+                if e.get("user_id") == user_id and not e.get("end"):
+                    e["end"] = now_iso
+            new_entry = {
+                "id": f"TE-{int(datetime.now().timestamp()*1000)}",
+                "task_guid": task_guid,
+                "user_id": user_id,
+                "start": now_iso,
+                "end": None,
+            }
+            entries.append(new_entry)
+            _write_entries(entries)
+    return jsonify({"success": True, "entry": new_entry, "stopped_meeting": stopped_meeting})
 
 
 @bp_time.route("/time-entries/stop", methods=["POST"])
@@ -1477,17 +1416,14 @@ def stop_timer():
     if not task_guid or not user_id:
         return jsonify({"success": False, "error": "task_guid and user_id required"}), 400
 
-    entries = _read_entries()
-    now_iso = _now_iso()
-    stopped = None
-    for e in entries:
-        if e.get("user_id") == user_id and e.get("task_guid") == task_guid and not e.get("end"):
-            e["end"] = now_iso
-            stopped = e
-            break
-    if not stopped:
-        return jsonify({"success": False, "error": "No active timer for this task"}), 400
-    _write_entries(entries)
+    with _FILE_LOCK:
+        entries = _read_entries()
+        stopped = next((e for e in entries if e.get("user_id") == user_id and e.get("task_guid") == task_guid
+                        and not e.get("end")), None)
+        if not stopped:
+            return jsonify({"success": False, "error": "No active timer for this task"}), 400
+        stopped["end"] = _now_iso()
+        _write_entries(entries)
     return jsonify({"success": True, "entry": stopped})
 
 
@@ -1512,6 +1448,212 @@ def get_active_timer(user_id):
 
 
 # ---------- Timesheet logs (create/read/delete) - Dataverse Integration ----------
+def save_timesheet_segment(employee_id, seg_work_date, seg_seconds, project_id="", task_id="", task_guid="",
+                           task_name="", work_desc="", billing_type=None, extra=None, keep_local=True):
+    """Add time to one person's timesheet row for a task (or meeting) and day. The only code that adds time: used by
+    My Tasks, every checkout and the daily meetings. Returns (record, saved, error).
+    keep_local=False: don't keep a pending copy when the database refuses it (meetings retry from their session)."""
+    # Convert seconds to hours (decimal)
+    hours_worked = round(seg_seconds / 3600, 4)
+
+    # Look up billing type for this (employee, project) pair from Supabase
+    billing_type = billing_type or get_billing_type_for_contributor(employee_id, project_id)
+    print(f"[BILLING_TYPE] emp={employee_id} proj={project_id} -> {billing_type}")
+
+    payload = {
+        "crc6f_employeeid": employee_id,
+        "crc6f_projectid": project_id,
+        "crc6f_taskid": task_id,
+        "crc6f_taskguid": task_guid,
+        "crc6f_taskname": task_name,
+        "crc6f_hoursworked": round(hours_worked, 4),
+        "crc6f_workdescription": work_desc,
+        "crc6f_approvalstatus": "Pending",
+        # Billing type from contributor configuration
+        "crc6f_billingtype": billing_type,
+        # Dataverse work date field (Date Only)
+        "crc6f_workdate": seg_work_date if seg_work_date else None
+    }
+    # Remove None values, and empty ids (an empty project id breaks the link to the project table)
+    payload = {k: v for k, v in payload.items() if v is not None
+               and not (v == "" and k in ("crc6f_projectid", "crc6f_taskid", "crc6f_taskguid"))}
+    payload.update(extra or {})
+
+    token = get_access_token()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "OData-Version": "4.0",
+    }
+
+    dv_id = None
+    dataverse_saved = False
+    dataverse_error = ""
+
+    # Dataverse UPSERT by employee + date + task identity (+project if available)
+    try:
+        safe_emp = employee_id.replace("'", "''")
+        safe_date = seg_work_date.replace("'", "''")
+        filter_parts = [
+            f"crc6f_employeeid eq '{safe_emp}'",
+            f"crc6f_workdate ge '{safe_date}'",
+            f"crc6f_workdate le '{safe_date}'",
+        ]
+        if project_id:
+            safe_project = project_id.replace("'", "''")
+            filter_parts.append(f"crc6f_projectid eq '{safe_project}'")
+        # Prefer task_id in lookup to avoid schema-specific failures where
+        # crc6f_taskguid may not exist in some Dataverse environments.
+        if task_id:
+            safe_task_id = task_id.replace("'", "''")
+            filter_parts.append(f"crc6f_taskid eq '{safe_task_id}'")
+        elif task_guid:
+            safe_task_guid = task_guid.replace("'", "''")
+            filter_parts.append(f"crc6f_taskguid eq '{safe_task_guid}'")
+
+        lookup_q = " and ".join(filter_parts)
+        lookup_url = (
+            f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs"
+            f"?$filter={lookup_q}&$select=crc6f_hr_timesheetlogid,crc6f_hoursworked&$top=1"
+        )
+        lookup_resp = get_dataverse_session().get(lookup_url, headers=headers, timeout=30)
+        existing_rows = []
+        if lookup_resp.status_code == 200:
+            existing_rows = lookup_resp.json().get("value", [])
+        else:
+            # Lookup errors should not block create attempts.
+            print(f"[TIME_TRACKER] Dataverse lookup warning ({lookup_resp.status_code}): {lookup_resp.text[:250]}")
+
+        if existing_rows:
+            row = existing_rows[0]
+            dv_id = row.get("crc6f_hr_timesheetlogid")
+            prev_hours = 0.0
+            try:
+                prev_hours = float(row.get("crc6f_hoursworked") or 0)
+            except Exception:
+                prev_hours = 0.0
+            merged_hours = round(prev_hours + hours_worked, 4)
+            update_payload = {
+                "crc6f_hoursworked": round(merged_hours, 4),
+                **({"crc6f_workdescription": work_desc} if work_desc else {}),
+            }
+            patch_url = f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs({dv_id})"
+            patch_resp = get_dataverse_session().patch(patch_url, headers=headers, json=update_payload, timeout=30)
+            print(f"[TIME_TRACKER] Dataverse PATCH status: {patch_resp.status_code}")
+            if patch_resp.status_code not in (200, 204):
+                raise Exception(f"Dataverse PATCH failed ({patch_resp.status_code}): {patch_resp.text[:250]}")
+            dataverse_saved = True
+        else:
+            post_url = f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs"
+            create_candidate = dict(payload)
+            create_error = "Dataverse POST failed"
+            for idx in range(1, 9):
+                resp = get_dataverse_session().post(post_url, headers=headers, json=create_candidate, timeout=30)
+                print(f"[TIME_TRACKER] Dataverse POST attempt {idx} status: {resp.status_code}")
+                if resp.status_code in (200, 201, 204):
+                    dataverse_saved = True
+                    try:
+                        ent = resp.headers.get('OData-EntityId') or resp.headers.get('odata-entityid')
+                        if ent and ent.endswith(')') and '(' in ent:
+                            dv_id = ent.split('(')[-1].strip(')')
+                    except Exception:
+                        dv_id = None
+                    break
+                create_error = f"attempt {idx} failed ({resp.status_code}): {resp.text[:250]}"
+
+                # Adaptive fallback: if Dataverse says a field is invalid/missing,
+                # drop only that field and retry without losing other data.
+                err_text = (resp.text or "")
+                bad_field = None
+                m = re.search(r"Invalid property '([^']+)'", err_text, re.IGNORECASE)
+                if m:
+                    bad_field = m.group(1)
+                if not bad_field:
+                    m2 = re.search(r"property named '([^']+)'", err_text, re.IGNORECASE)
+                    if m2:
+                        bad_field = m2.group(1)
+
+                if bad_field and bad_field in create_candidate:
+                    print(f"[TIME_TRACKER] Retrying create without field: {bad_field}")
+                    create_candidate.pop(bad_field, None)
+                    continue
+
+                # Common fallback for environments with strict option-set/field configs
+                if idx == 1 and "crc6f_approvalstatus" in create_candidate:
+                    print("[TIME_TRACKER] Retrying create without crc6f_approvalstatus")
+                    create_candidate.pop("crc6f_approvalstatus", None)
+                    continue
+
+                # Last conservative fallback before failing hard
+                if idx == 2 and "crc6f_taskguid" in create_candidate:
+                    print("[TIME_TRACKER] Retrying create without crc6f_taskguid")
+                    create_candidate.pop("crc6f_taskguid", None)
+                    continue
+
+                # Unknown failure: stop retry loop and return clear error upstream.
+                break
+            if not dataverse_saved:
+                raise Exception(create_error)
+    except Exception as dv_err:
+        dataverse_error = str(dv_err)
+        print(f"[TIME_TRACKER] Dataverse UPSERT failed; keeping local pending copy: {dataverse_error}")
+
+    if not keep_local:
+        return {"dv_id": dv_id}, dataverse_saved, dataverse_error
+
+    with _FILE_LOCK:
+        logs = _read_logs()
+        # UPSERT local log by employee + task + work_date
+        idx = None
+        for i, r in enumerate(logs):
+            if (
+                r.get("employee_id") == employee_id
+                and _same_task_identity(
+                    r.get("task_guid"),
+                    r.get("task_id"),
+                    task_guid,
+                    task_id,
+                )
+                and r.get("work_date") == seg_work_date
+            ):
+                idx = i
+                break
+        if idx is not None:
+            prev = logs[idx]
+            new_secs = (int(prev.get("seconds") or 0) + int(seg_seconds))
+            logs[idx] = {
+                **prev,
+                "seconds": new_secs,
+                "description": work_desc or prev.get("description") or "",
+                "dv_id": dv_id or prev.get("dv_id"),
+                "sync_pending": not dataverse_saved,
+                "last_sync_error": dataverse_error if not dataverse_saved else "",
+            }
+            rec_local = logs[idx]
+            print(f"[TIME_TRACKER] Upserted local log (aggregate): {employee_id} {task_id} {seg_work_date} -> {new_secs}s")
+        else:
+            rec_local = {
+                "id": f"LOG-{int(datetime.now().timestamp()*1000)}",
+                "employee_id": employee_id,
+                "project_id": project_id,
+                "task_guid": task_guid or None,
+                "task_id": task_id or None,
+                "task_name": task_name,
+                "seconds": seg_seconds,
+                "work_date": seg_work_date,
+                "description": work_desc,
+                "dv_id": dv_id,
+                "sync_pending": not dataverse_saved,
+                "last_sync_error": dataverse_error if not dataverse_saved else "",
+                "created_at": _now_iso(),
+            }
+            logs.append(rec_local)
+            print(f"[TIME_TRACKER] Inserted new local log: {employee_id} {task_id} {seg_work_date} -> {seg_seconds}s")
+        _write_logs(logs)
+    return rec_local, dataverse_saved, dataverse_error
+
+
 @bp_time.route("/time-tracker/task-log", methods=["POST"])
 def create_task_log():
     """
@@ -1527,6 +1669,7 @@ def create_task_log():
         project_id = (b.get("project_id") or "").strip()
         task_id = (b.get("task_id") or "").strip()
         task_guid = (b.get("task_guid") or "").strip()
+        task_name = (b.get("task_name") or "").strip()
         session_start_ms = b.get("session_start_ms")
         session_end_ms = b.get("session_end_ms")
         tz_offset_minutes = int(b.get("tz_offset_minutes") or 0)
@@ -1540,6 +1683,12 @@ def create_task_log():
         # Build per-day segments
         segments = []
         if session_start_ms is not None and session_end_ms is not None:
+            fresh_from = _skip_saved_part(employee_id, task_guid, int(session_start_ms), int(session_end_ms))
+            if fresh_from > int(session_start_ms):
+                if int(session_end_ms) - fresh_from < 1000:
+                    return jsonify({"success": True, "logs": [], "dataverse_saved": True, "pending_sync": 0,
+                                    "already_saved": True}), 200
+                session_start_ms = fresh_from
             segments = _split_session_by_day(int(session_start_ms), int(session_end_ms), tz_offset_minutes)
         # Fallback to provided work_date
         if not segments:
@@ -1550,208 +1699,12 @@ def create_task_log():
         if not segments:
             return jsonify({"success": False, "error": "No time segments to log"}), 400
         
-        def upsert_segment(seg_work_date: str, seg_seconds: int):
-            # Convert seconds to hours (decimal)
-            hours_worked = round(seg_seconds / 3600, 4)
-            task_name = (b.get("task_name") or "").strip()
-            work_desc = (b.get("description") or task_name or "").strip()
-
-            # Look up billing type for this (employee, project) pair from Supabase
-            billing_type = get_billing_type_for_contributor(employee_id, project_id)
-            print(f"[BILLING_TYPE] emp={employee_id} proj={project_id} -> {billing_type}")
-
-            payload = {
-                "crc6f_employeeid": employee_id,
-                "crc6f_projectid": project_id,
-                "crc6f_taskid": task_id,
-                "crc6f_taskguid": task_guid,
-                "crc6f_taskname": task_name,
-                "crc6f_hoursworked": round(hours_worked, 4),
-                "crc6f_workdescription": work_desc,
-                "crc6f_approvalstatus": "Pending",
-                # Billing type from contributor configuration
-                "crc6f_billingtype": billing_type,
-                # Dataverse work date field (Date Only)
-                "crc6f_workdate": seg_work_date if seg_work_date else None
-            }
-            # Remove None values
-            payload = {k: v for k, v in payload.items() if v is not None}
-
-            token = get_access_token()
-            headers = {
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "OData-Version": "4.0",
-            }
-
-            logs = _read_logs()
-            dv_id = None
-            dataverse_saved = False
-            dataverse_error = ""
-
-            # Dataverse UPSERT by employee + date + task identity (+project if available)
-            try:
-                safe_emp = employee_id.replace("'", "''")
-                safe_date = seg_work_date.replace("'", "''")
-                filter_parts = [
-                    f"crc6f_employeeid eq '{safe_emp}'",
-                    f"crc6f_workdate ge '{safe_date}'",
-                    f"crc6f_workdate le '{safe_date}'",
-                ]
-                if project_id:
-                    safe_project = project_id.replace("'", "''")
-                    filter_parts.append(f"crc6f_projectid eq '{safe_project}'")
-                # Prefer task_id in lookup to avoid schema-specific failures where
-                # crc6f_taskguid may not exist in some Dataverse environments.
-                if task_id:
-                    safe_task_id = task_id.replace("'", "''")
-                    filter_parts.append(f"crc6f_taskid eq '{safe_task_id}'")
-                elif task_guid:
-                    safe_task_guid = task_guid.replace("'", "''")
-                    filter_parts.append(f"crc6f_taskguid eq '{safe_task_guid}'")
-
-                lookup_q = " and ".join(filter_parts)
-                lookup_url = (
-                    f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs"
-                    f"?$filter={lookup_q}&$select=crc6f_hr_timesheetlogid,crc6f_hoursworked&$top=1"
-                )
-                lookup_resp = get_dataverse_session().get(lookup_url, headers=headers, timeout=30)
-                existing_rows = []
-                if lookup_resp.status_code == 200:
-                    existing_rows = lookup_resp.json().get("value", [])
-                else:
-                    # Lookup errors should not block create attempts.
-                    print(f"[TIME_TRACKER] Dataverse lookup warning ({lookup_resp.status_code}): {lookup_resp.text[:250]}")
-
-                if existing_rows:
-                    row = existing_rows[0]
-                    dv_id = row.get("crc6f_hr_timesheetlogid")
-                    prev_hours = 0.0
-                    try:
-                        prev_hours = float(row.get("crc6f_hoursworked") or 0)
-                    except Exception:
-                        prev_hours = 0.0
-                    merged_hours = round(prev_hours + hours_worked, 4)
-                    update_payload = {
-                        "crc6f_hoursworked": round(merged_hours, 4),
-                        "crc6f_workdescription": work_desc,
-                    }
-                    patch_url = f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs({dv_id})"
-                    patch_resp = get_dataverse_session().patch(patch_url, headers=headers, json=update_payload, timeout=30)
-                    print(f"[TIME_TRACKER] Dataverse PATCH status: {patch_resp.status_code}")
-                    if patch_resp.status_code not in (200, 204):
-                        raise Exception(f"Dataverse PATCH failed ({patch_resp.status_code}): {patch_resp.text[:250]}")
-                    dataverse_saved = True
-                else:
-                    post_url = f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs"
-                    create_candidate = dict(payload)
-                    create_error = "Dataverse POST failed"
-                    for idx in range(1, 9):
-                        resp = get_dataverse_session().post(post_url, headers=headers, json=create_candidate, timeout=30)
-                        print(f"[TIME_TRACKER] Dataverse POST attempt {idx} status: {resp.status_code}")
-                        if resp.status_code in (200, 201, 204):
-                            dataverse_saved = True
-                            try:
-                                ent = resp.headers.get('OData-EntityId') or resp.headers.get('odata-entityid')
-                                if ent and ent.endswith(')') and '(' in ent:
-                                    dv_id = ent.split('(')[-1].strip(')')
-                            except Exception:
-                                dv_id = None
-                            break
-                        create_error = f"attempt {idx} failed ({resp.status_code}): {resp.text[:250]}"
-
-                        # Adaptive fallback: if Dataverse says a field is invalid/missing,
-                        # drop only that field and retry without losing other data.
-                        err_text = (resp.text or "")
-                        bad_field = None
-                        m = re.search(r"Invalid property '([^']+)'", err_text, re.IGNORECASE)
-                        if m:
-                            bad_field = m.group(1)
-                        if not bad_field:
-                            m2 = re.search(r"property named '([^']+)'", err_text, re.IGNORECASE)
-                            if m2:
-                                bad_field = m2.group(1)
-
-                        if bad_field and bad_field in create_candidate:
-                            print(f"[TIME_TRACKER] Retrying create without field: {bad_field}")
-                            create_candidate.pop(bad_field, None)
-                            continue
-
-                        # Common fallback for environments with strict option-set/field configs
-                        if idx == 1 and "crc6f_approvalstatus" in create_candidate:
-                            print("[TIME_TRACKER] Retrying create without crc6f_approvalstatus")
-                            create_candidate.pop("crc6f_approvalstatus", None)
-                            continue
-
-                        # Last conservative fallback before failing hard
-                        if idx == 2 and "crc6f_taskguid" in create_candidate:
-                            print("[TIME_TRACKER] Retrying create without crc6f_taskguid")
-                            create_candidate.pop("crc6f_taskguid", None)
-                            continue
-
-                        # Unknown failure: stop retry loop and return clear error upstream.
-                        break
-                    if not dataverse_saved:
-                        raise Exception(create_error)
-            except Exception as dv_err:
-                dataverse_error = str(dv_err)
-                print(f"[TIME_TRACKER] Dataverse UPSERT failed; keeping local pending copy: {dataverse_error}")
-
-            # UPSERT local log by employee + task + work_date
-            idx = None
-            for i, r in enumerate(logs):
-                if (
-                    r.get("employee_id") == employee_id
-                    and _same_task_identity(
-                        r.get("task_guid"),
-                        r.get("task_id"),
-                        task_guid,
-                        task_id,
-                    )
-                    and r.get("work_date") == seg_work_date
-                ):
-                    idx = i
-                    break
-            if idx is not None:
-                prev = logs[idx]
-                new_secs = (int(prev.get("seconds") or 0) + int(seg_seconds))
-                logs[idx] = {
-                    **prev,
-                    "seconds": new_secs,
-                    "description": work_desc or prev.get("description") or "",
-                    "dv_id": dv_id or prev.get("dv_id"),
-                    "sync_pending": not dataverse_saved,
-                    "last_sync_error": dataverse_error if not dataverse_saved else "",
-                }
-                rec_local = logs[idx]
-                print(f"[TIME_TRACKER] Upserted local log (aggregate): {employee_id} {task_id} {seg_work_date} -> {new_secs}s")
-            else:
-                rec_local = {
-                    "id": f"LOG-{int(datetime.now().timestamp()*1000)}",
-                    "employee_id": employee_id,
-                    "project_id": project_id,
-                    "task_guid": task_guid or None,
-                    "task_id": task_id or None,
-                    "task_name": task_name,
-                    "seconds": seg_seconds,
-                    "work_date": seg_work_date,
-                    "description": work_desc,
-                    "dv_id": dv_id,
-                    "sync_pending": not dataverse_saved,
-                    "last_sync_error": dataverse_error if not dataverse_saved else "",
-                    "created_at": _now_iso(),
-                }
-                logs.append(rec_local)
-                print(f"[TIME_TRACKER] Inserted new local log: {employee_id} {task_id} {seg_work_date} -> {seg_seconds}s")
-            _write_logs(logs)
-            
-            return rec_local, dataverse_saved, dataverse_error
-
         recs = []
         dataverse_failures = []
         for seg_date, seg_seconds in segments:
-            rec_local, seg_saved, seg_error = upsert_segment(seg_date, seg_seconds)
+            rec_local, seg_saved, seg_error = save_timesheet_segment(
+                employee_id, seg_date, seg_seconds, project_id=project_id, task_id=task_id, task_guid=task_guid,
+                task_name=task_name, work_desc=(b.get("description") or task_name or "").strip())
             recs.append(rec_local)
             if not seg_saved:
                 dataverse_failures.append({
@@ -1776,209 +1729,138 @@ def create_task_log():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+LOG_PAGE = 1000  # Supabase returns at most this many rows per request
+
+
+def _log_from_row(r):
+    """A timesheet table row in the shape the screens use."""
+    raw_description = r.get("crc6f_workdescription", "") or ""
+    clean_description = raw_description.replace("[MANUAL]", "").strip()
+    return {
+        "id": r.get("crc6f_hr_timesheetlogid"),
+        "employee_id": r.get("crc6f_employeeid"),
+        "project_id": r.get("crc6f_projectid"),
+        "task_guid": r.get("crc6f_taskguid"),
+        "task_id": r.get("crc6f_taskid"),
+        "task_name": r.get("crc6f_taskname") or (clean_description.split(" - ")[0] if clean_description else ""),
+        "seconds": _hoursworked_to_seconds(
+            r.get("crc6f_hoursworked", 0),
+            r.get("crc6f_hoursworked@OData.Community.Display.V1.FormattedValue"),
+        ),
+        "work_date": _safe_date_part(r.get("crc6f_workdate")),
+        "description": clean_description,
+        "approval_status": r.get("crc6f_approvalstatus") or "Pending",
+        "created_at": r.get("created_at") or r.get("createdon") or "",
+        "manual": "[MANUAL]" in raw_description,
+        # Billing type: set at log-creation time from contributor configuration
+        "billing_type": r.get("crc6f_billingtype") or "Billable",
+        # 22 plan: 'meeting' only for the daily recurring meetings, everything else is 'task'
+        "entry_kind": "meeting" if str(r.get("crc6f_entrykind") or "").lower() == "meeting" else "task",
+        "meeting_id": r.get("crc6f_meetingid"),
+    }
+
+
+def _stored_logs(employee_ids, start_date, end_date):
+    """Every timesheet row in the range, read page by page. employee_ids None means everyone."""
+    from supabase_helper import get_supabase
+    sb = get_supabase()
+    groups = [None] if employee_ids is None else \
+        [employee_ids[i:i + 100] for i in range(0, len(employee_ids), 100)]
+    out = []
+    for group in groups:
+        offset = 0
+        while True:
+            q = sb.table("crc6f_hr_timesheetlogs").select("*")
+            if group is not None:
+                q = q.in_("crc6f_employeeid", group)
+            if start_date:
+                q = q.gte("crc6f_workdate", start_date)
+            if end_date:
+                q = q.lte("crc6f_workdate", end_date)
+            q = q.order("crc6f_workdate", desc=True).order("crc6f_hr_timesheetlogid")
+            page = q.range(offset, offset + LOG_PAGE - 1).execute().data or []
+            out.extend(_log_from_row(r) for r in page)
+            if len(page) < LOG_PAGE:
+                break
+            offset += LOG_PAGE
+    return out
+
+
+def _log_keys(rec):
+    base = (str(rec.get("employee_id") or "").upper(), _safe_date_part(rec.get("work_date")),
+            str(rec.get("project_id") or ""))
+    guid = str(rec.get("task_guid") or "").strip().upper()
+    tid = str(rec.get("task_id") or "").strip().upper()
+    idents = ([f"GUID:{guid}"] if guid else []) + ([f"ID:{tid}"] if tid else [])
+    return [base + (i,) for i in idents or ["NONE"]]
+
+
+def read_logs(employee_ids, start_date="", end_date=""):
+    """(logs, source, pending). The one place that reads timesheet time, so My Timesheet, the team pages and the Time
+    Summary always agree. Rows the database could not take yet are added from the local copy."""
+    employee_ids = None if employee_ids is None else [e for e in employee_ids if e]
+    wanted = None if employee_ids is None else {str(e).upper() for e in employee_ids}
+    today = ist_today().isoformat()
+
+    def in_scope(r):
+        day = _safe_date_part(r.get("work_date"))
+        return ((wanted is None or str(r.get("employee_id") or "").upper() in wanted)
+                and not (day and day > today) and not (start_date and day < start_date)
+                and not (end_date and day > end_date))
+
+    local = [r for r in _read_logs() if in_scope(r)]
+    try:
+        out = [r for r in _stored_logs(employee_ids, start_date, end_date) if in_scope(r)]
+    except Exception as e:
+        print(f"[TIME_TRACKER] Timesheet read failed, using the local copy: {type(e).__name__}")
+        return _coalesce_logs(local), "local", 0
+    known = {k for rec in out for k in _log_keys(rec)}
+    pending = 0
+    for r in local:
+        keys = _log_keys(r)
+        if any(k in known for k in keys):
+            continue
+        out.append(r)
+        known.update(keys)
+        pending += 1
+    return _coalesce_logs(out), "dataverse+local" if pending else "dataverse", pending
+
+
+def team_of(manager_id):
+    """Everyone below this manager, directly or further down."""
+    return sorted(e for e in callers._managers() if callers.manages(manager_id, e))
+
+
 @bp_time.route("/time-tracker/logs", methods=["GET"])
 def list_logs():
     """
-    Fetch timesheet logs from Dataverse with fallback to local JSON
-    Query params: employee_id (required), start_date, end_date
+    Query params: employee_id (required; ALL for a team or everyone), start_date, end_date.
+    Yourself, your own team for a manager, anyone for an admin (22 plan, step 0).
     """
-    employee_id = (request.args.get("employee_id") or "").strip()
-    start_date = (request.args.get("start_date") or "").strip()  # YYYY-MM-DD
-    end_date = (request.args.get("end_date") or "").strip()
-    
-    print(f"[TIME_TRACKER] GET /time-tracker/logs - employee_id={employee_id}, start_date={start_date}, end_date={end_date}")
-    
-    if not employee_id:
-        return jsonify({"success": False, "error": "employee_id required"}), 400
-    
-    # Try fetching from Dataverse first
     try:
-        token = get_access_token()
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-            "OData-Version": "4.0",
-            "Prefer": 'odata.include-annotations="*"',
-        }
-        
-        # Build OData filter
+        who = callers.require_caller()
+        employee_id = (request.args.get("employee_id") or "").strip()
+        start_date = (request.args.get("start_date") or "").strip()  # YYYY-MM-DD
+        end_date = (request.args.get("end_date") or "").strip()
+        if not employee_id:
+            return jsonify({"success": False, "error": "employee_id required"}), 400
+
         if employee_id.upper() == "ALL":
-            # For team timesheet, fetch all employees within date range
-            filter_parts = []
-            if start_date:
-                filter_parts.append(f"crc6f_workdate ge '{start_date}'")
-            if end_date:
-                filter_parts.append(f"crc6f_workdate le '{end_date}'")
-        else:
-            # For individual timesheet
-            safe_emp = employee_id.replace("'", "''")
-            filter_parts = [f"crc6f_employeeid eq '{safe_emp}'"]
-            if start_date:
-                filter_parts.append(f"crc6f_workdate ge '{start_date}'")
-            if end_date:
-                filter_parts.append(f"crc6f_workdate le '{end_date}'")
-        
-        filter_query = " and ".join(filter_parts) if filter_parts else ""
-        url = f"{RESOURCE}{DV_API}/crc6f_hr_timesheetlogs"
-        if filter_query:
-            url += f"?$filter={filter_query}&$top=5000&$orderby=crc6f_workdate desc"
-        else:
-            url += "?$top=5000&$orderby=crc6f_workdate desc"
-        
-        print(f"[TIME_TRACKER] Fetching from Dataverse URL: {url}")
-        print(f"[TIME_TRACKER] Filter query: {filter_query}")
-        
-        resp = get_dataverse_session().get(url, headers=headers, timeout=30)
-        print(f"[TIME_TRACKER] Dataverse response status: {resp.status_code}")
-        
-        if resp.status_code == 200:
-            data = resp.json()
-            records = data.get("value", [])
-            
-            # Transform Dataverse records to frontend format
-            out = []
-            for r in records:
-                # Skip if work_date is in the future
-                work_date = r.get("crc6f_workdate", "")
-                if work_date:
-                    try:
-                        # Parse date and check if it's not in the future
-                        work_dt = datetime.strptime(work_date[:10], '%Y-%m-%d').date()
-                        today = datetime.now().date()
-                        if work_dt > today:
-                            continue
-                    except:
-                        pass
-                
-                raw_description = r.get("crc6f_workdescription", "") or ""
-                is_manual = "[MANUAL]" in raw_description
-                clean_description = raw_description.replace("[MANUAL]", "").strip()
-                seconds_value = _hoursworked_to_seconds(
-                    r.get("crc6f_hoursworked", 0),
-                    r.get("crc6f_hoursworked@OData.Community.Display.V1.FormattedValue"),
-                )
-
-                log_entry = {
-                    "id": r.get("crc6f_hr_timesheetlogid"),
-                    "employee_id": r.get("crc6f_employeeid"),
-                    "project_id": r.get("crc6f_projectid"),
-                    "task_guid": r.get("crc6f_taskguid"),
-                    "task_id": r.get("crc6f_taskid"),
-                    "task_name": r.get("crc6f_taskname") or clean_description.split(" - ")[0] if clean_description else "",
-                    "seconds": seconds_value,
-                    "work_date": work_date[:10] if work_date else "",  # Ensure YYYY-MM-DD format
-                    "description": clean_description,
-                    "approval_status": r.get("crc6f_approvalstatus", "Pending"),
-                    "created_at": r.get("createdon", ""),
-                    "manual": is_manual,
-                    # Billing type: set at log-creation time from contributor configuration
-                    "billing_type": r.get("crc6f_billingtype") or "Billable",
-                }
-                
-                # Apply additional date filtering in case Dataverse filtering didn't work
-                if start_date and log_entry.get("work_date", "") < start_date:
-                    continue
-                if end_date and log_entry.get("work_date", "") > end_date:
-                    continue
-                    
-                out.append(log_entry)
-            
-            # Merge local logs that may not yet exist in Dataverse (best effort).
-            # This prevents missing same-day entries in team/my timesheet when Dataverse
-            # upsert is delayed or fails but local fallback write succeeded.
-            merged_count = 0
-            try:
-                local_logs = _read_logs()
-
-                def _merge_identity_candidates(rec):
-                    cands = []
-                    tg = str(rec.get("task_guid") or "").strip().upper()
-                    tid = str(rec.get("task_id") or "").strip().upper()
-                    if tg:
-                        cands.append(f"GUID:{tg}")
-                    if tid:
-                        cands.append(f"ID:{tid}")
-                    if not cands:
-                        cands.append("NONE")
-                    return cands
-
-                existing_keys = set()
-                for rec in out:
-                    base = (
-                        str(rec.get("employee_id") or "").upper(),
-                        str(rec.get("work_date") or "")[:10],
-                        str(rec.get("project_id") or ""),
-                    )
-                    for ident in _merge_identity_candidates(rec):
-                        existing_keys.add(base + (ident,))
-
-                for r in local_logs:
-                    # Match current request scope
-                    if employee_id != "ALL" and str(r.get("employee_id") or "") != employee_id:
-                        continue
-
-                    local_date = str(r.get("work_date") or "")[:10]
-                    if start_date and local_date < start_date:
-                        continue
-                    if end_date and local_date > end_date:
-                        continue
-
-                    local_base = (
-                        str(r.get("employee_id") or "").upper(),
-                        local_date,
-                        str(r.get("project_id") or ""),
-                    )
-                    local_idents = _merge_identity_candidates(r)
-                    if any((local_base + (ident,)) in existing_keys for ident in local_idents):
-                        continue
-
-                    out.append(r)
-                    for ident in local_idents:
-                        existing_keys.add(local_base + (ident,))
-                    merged_count += 1
-
-                if merged_count:
-                    print(f"[TIME_TRACKER] Merged {merged_count} local logs not present in Dataverse response")
-            except Exception as merge_err:
-                print(f"[TIME_TRACKER] Local merge warning: {merge_err}")
-
-            out = _coalesce_logs(out)
-
-            source_label = "dataverse+local" if merged_count else "dataverse"
-            print(f"[TIME_TRACKER] Successfully fetched {len(out)} logs from {source_label}")
-            return jsonify({"success": True, "logs": out, "source": source_label, "pending_sync": merged_count}), 200
-        else:
-            print(f"[TIME_TRACKER] Dataverse returned {resp.status_code}: {resp.text}")
-            raise Exception(f"Dataverse returned {resp.status_code}")
-            
-    except Exception as e:
-        # Fallback to local JSON storage only if Dataverse fails
-        print(f"[TIME_TRACKER] Dataverse fetch failed, using local fallback: {e}")
-        try:
-            logs = _read_logs()
-            print(f"[TIME_TRACKER] Read {len(logs)} logs from local storage")
-            out = []
-            for r in logs:
-                # Support "ALL" to fetch all employees' logs (for team timesheet)
-                if employee_id != "ALL" and r.get("employee_id") != employee_id:
-                    continue
-                if start_date and r.get("work_date", "") < start_date:
-                    continue
-                if end_date and r.get("work_date", "") > end_date:
-                    continue
-                out.append(r)
-
-            out = _coalesce_logs(out)
-            
-            if employee_id == "ALL":
-                print(f"[TIME_TRACKER] Filtered to {len(out)} logs for ALL employees")
+            if who["is_admin"]:
+                wanted = None
+            elif who["is_manager"]:
+                wanted = [who["employee_id"], *team_of(who["employee_id"])]
             else:
-                print(f"[TIME_TRACKER] Filtered to {len(out)} logs for employee {employee_id}")
-            
-            return jsonify({"success": True, "logs": out, "source": "local"}), 200
-        except Exception as e2:
-            print(f"[TIME_TRACKER] Error reading logs: {e2}")
-            return jsonify({"success": False, "error": str(e2)}), 500
+                raise callers.NotAllowed("Only a manager or admin can see other people's time.")
+        else:
+            wanted = list({callers.act_for(employee_id), employee_id.upper()})
+
+        logs, source, pending = read_logs(wanted, start_date, end_date)
+        return jsonify({"success": True, "logs": logs, "source": source, "pending_sync": pending}), 200
+    except callers.NotAllowed as no:
+        return no.response()
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 @bp_time.route("/time-tracker/logs", methods=["DELETE"])

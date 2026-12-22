@@ -16,6 +16,9 @@ import { fetchPermissionRequests, approvePermissionRequest, rejectPermissionRequ
 import { listEmployees } from '../features/employeeApi.js';
 import { isCheckedIn, stopActiveTaskTimerOnCheckout } from '../features/attendanceRenderer.js';
 import { apiBase } from '../config.js';
+import { createTaskTimer } from '../features/taskTimer.js';
+import { mountDailyMeetings, pausedByMeeting } from '../features/dailyMeetings.js';
+import { mountWeekStrip } from '../features/timeSplit.js';
 import { cachedFetch, TTL } from '../features/cache.js';
 import { runWithSubmissionLoading } from '../utils/submissionLoading.js';
 
@@ -686,230 +689,16 @@ export const renderMyTasksPage = async () => {
         const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     };
 
-    const ACTIVE_KEY = (id) => `tt_active_${id}`;
-    const todayStr = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
-    const PER_TASK_KEY = (emp, guid, date) => `tt_accum_${String(emp || '').toUpperCase()}_${guid}_${date}`;
-    const getActive = () => { try { return JSON.parse(localStorage.getItem(ACTIVE_KEY(empId)) || 'null'); } catch { return null; } };
-    const setActive = (obj) => { try { localStorage.setItem(ACTIVE_KEY(empId), JSON.stringify(obj)); } catch { } };
-    const clearActive = () => { try { localStorage.removeItem(ACTIVE_KEY(empId)); } catch { } };
-
-    const getPersistedSecs = (guid) => { try { return Number(localStorage.getItem(PER_TASK_KEY(empId, guid, todayStr())) || '0') || 0; } catch { return 0; } };
-    const setPersistedSecs = (guid, secs) => { try { localStorage.setItem(PER_TASK_KEY(empId, guid, todayStr()), String(Math.max(0, secs | 0))); } catch { } };
-
-    const postTimesheetLog = async ({ seconds, task, started_at = null, ended_at = null }) => {
-        const safeSeconds = Math.max(0, Number(seconds || 0) | 0);
-        if (safeSeconds <= 0) return true;
-        console.log('[MY_TASKS] postTimesheetLog called with:', { seconds, task, started_at, ended_at });
-        const body = {
-            employee_id: empId,
-            project_id: task.project_id,
-            task_guid: task.guid,
-            task_id: task.task_id,
-            task_name: task.task_name,
-            seconds: safeSeconds,
-            work_date: todayStr(), // legacy fallback
-            description: '',
-            session_start_ms: started_at || null,
-            session_end_ms: ended_at || Date.now(),
-            tz_offset_minutes: new Date().getTimezoneOffset()
-        };
-        const logEndpoints = [`${API}/time-tracker/task-log`, `${API}/time-entries/log`];
-        console.log('[MY_TASKS] Request body:', body);
-        let lastError = '';
-        for (const endpoint of logEndpoints) {
-            try {
-                console.log('[MY_TASKS] Posting to:', endpoint);
-                const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-                console.log('[MY_TASKS] Response status:', res.status);
-                const result = await res.json().catch(() => ({ success: false }));
-                console.log('[MY_TASKS] Response data:', result);
-
-                if (res.ok && result.success !== false) {
-                    try { sessionStorage.setItem('tt_last_log', JSON.stringify(body)); } catch { }
-                    if (window.location.hash === '#/time-my-timesheet') { try { await renderMyTimesheetPage(); } catch { } }
-                    return true;
-                }
-
-                lastError = result.error || String(res.status || 'Request failed');
-                if (res.status === 404) continue;
-            } catch (err) {
-                lastError = String(err?.message || err || 'Network error');
-                console.error('[MY_TASKS] Timesheet upsert network error:', err);
-            }
-        }
-        console.error('[MY_TASKS] Timesheet upsert failed:', lastError || 'No supported endpoint succeeded');
-        return false;
-    };
-
-    const activeDateKey = (active) => {
-        if (!active) return '';
-        if (active.session_date) return String(active.session_date);
-        const started = Number(active.started_at || 0);
-        if (!started) return '';
-        const dt = new Date(started);
-        if (Number.isNaN(dt.getTime())) return '';
-        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-    };
-
-    const syncActiveTimerFromBackend = async () => {
-        try {
-            const res = await fetch(`${API}/time-entries/active/${empId}`);
-            const result = await res.json().catch(() => ({ success: false }));
-            
-            const localActive = getActive();
-
-            if (!result.success || !result.active_timer) {
-                if (localActive && !localActive.paused) {
-                    // Backend is source of truth: if it has no active timer, always stop the local one.
-                    // Do NOT rely on isCheckedIn() — its cache is stale right after auto-checkout.
-                    console.warn('[MY_TASKS] Backend has no active timer but local is running. Force stopping...');
-                    clearActive();
-                    window.dispatchEvent(new CustomEvent('taskTimerStopped', { detail: { reason: 'backend_sync' } }));
-                }
-                return;
-            }
-
-            const backendTimer = result.active_timer;
-            
-            // If backend has an active timer but local doesn't match, sync it
-            if (backendTimer && backendTimer.task_guid) {
-                const backendTaskGuid = backendTimer.task_guid;
-                const startTime = new Date(backendTimer.start).getTime();
-                
-                // Check if local timer matches backend
-                if (!localActive || localActive.task_guid !== backendTaskGuid) {
-                    // Find the task in our tasks list to get full details
-                    const matchingTask = tasks.find(t => t.guid === backendTaskGuid);
-                    
-                    if (matchingTask) {
-                        console.log('[MY_TASKS] Syncing active timer from backend:', backendTimer);
-                        const now = Date.now();
-                        const elapsed = Math.floor((now - startTime) / 1000);
-                        
-                        setActive({
-                            task_guid: backendTaskGuid,
-                            task_id: matchingTask.task_id,
-                            task_name: matchingTask.task_name,
-                            project_id: matchingTask.project_id,
-                            started_at: startTime,
-                            accumulated: Math.max(0, elapsed),
-                            paused: false,
-                            session_date: todayStr()
-                        });
-                    }
-                }
-            } else if (!backendTimer && localActive && !localActive.paused) {
-                // Backend has no active timer but local does (not paused) - clear local
-                console.log('[MY_TASKS] Clearing local timer - not found on backend');
-                clearActive();
-            }
-        } catch (err) {
-            console.warn('[MY_TASKS] Failed to sync active timer from backend:', err);
-        }
-    };
-
-    const normalizeActiveTimer = async () => {
-        const active = getActive();
-        if (!active || !active.task_guid) return;
-        const today = todayStr();
-        const activeDay = activeDateKey(active);
-        if (!activeDay || activeDay === today) return;
-
-        // Stale paused timers should never carry over days.
-        if (active.paused) {
-            clearActive();
-            return;
-        }
-
-        const startedAt = Number(active.started_at || 0);
-        if (!startedAt) {
-            clearActive();
-            return;
-        }
-
-        const startDt = new Date(startedAt);
-        if (Number.isNaN(startDt.getTime())) {
-            clearActive();
-            return;
-        }
-
-        // Close stale running session at end of its original local day.
-        const endOfStartDay = new Date(startDt);
-        endOfStartDay.setHours(23, 59, 59, 999);
-        const endedAt = Math.max(startedAt, endOfStartDay.getTime());
-        const elapsed = Math.max(1, Math.floor((endedAt - startedAt) / 1000));
-        const task = {
-            guid: active.task_guid,
-            task_id: active.task_id,
-            task_name: active.task_name,
-            project_id: active.project_id,
-        };
-
-        try {
-            await postTimesheetLog({
-                seconds: elapsed,
-                task,
-                started_at: startedAt,
-                ended_at: endedAt,
-            });
-        } catch (err) {
-            console.warn('[MY_TASKS] Failed stale timer auto-log:', err);
-        }
-
-        try {
-            await stopTaskTimer(task);
-        } catch { }
-
-        clearActive();
-    };
-
-    const startTaskTimer = async (task) => {
-        try {
-            const res = await fetch(`${API}/time-entries/start`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    task_guid: task.guid,
-                    user_id: empId
-                })
-            });
-            const result = await res.json().catch(() => ({ success: false }));
-            if (result.success) {
-                console.log('[MY_TASKS] Task timer started on backend:', result);
-                return true;
-            } else {
-                console.error('[MY_TASKS] Failed to start task timer:', result.error);
-                return false;
-            }
-        } catch (err) {
-            console.error('[MY_TASKS] Error starting task timer:', err);
-            return false;
-        }
-    };
-
-    const stopTaskTimer = async (task) => {
-        try {
-            const res = await fetch(`${API}/time-entries/stop`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    task_guid: task.guid,
-                    user_id: empId
-                })
-            });
-            const result = await res.json().catch(() => ({ success: false }));
-            if (result.success) {
-                console.log('[MY_TASKS] Task timer stopped on backend:', result);
-                return true;
-            } else {
-                console.error('[MY_TASKS] Failed to stop task timer:', result.error);
-                return false;
-            }
-        } catch (err) {
-            console.error('[MY_TASKS] Error stopping task timer:', err);
-            return false;
-        }
-    };
+    // the timer itself lives in features/taskTimer.js
+    const { getActive, getPersistedSecs, normalizeActiveTimer, syncActiveTimerFromBackend, toggleTimer } = createTaskTimer({
+        API,
+        empId,
+        getTasks: () => tasks,
+        updateTaskStatus: (...args) => updateTaskStatus(...args),
+        onLogged: async () => { if (window.location.hash === '#/time-my-timesheet') await renderMyTimesheetPage(); },
+        onChange: () => render(),
+        pausedElsewhere: pausedByMeeting,
+    });
 
     const updateTaskStatus = async (task, newStatus) => {
         try {
@@ -948,77 +737,6 @@ export const renderMyTasksPage = async () => {
             task.task_status = target;
         } catch (err) {
             console.error('Task status update error:', err);
-        }
-    };
-
-    const toggleTimer = async (t) => {
-        const cur = getActive();
-        // If timer is running for this task, pause it
-        if (cur && cur.task_guid === t.guid && !cur.paused) {
-            const elapsed = Math.floor((Date.now() - Number(cur.started_at)) / 1000);
-            const totalAccumulated = (cur.accumulated || 0) + elapsed;
-            setActive({ ...cur, accumulated: totalAccumulated, paused: true, started_at: null });
-            setPersistedSecs(t.guid, totalAccumulated);
-            await postTimesheetLog({ seconds: elapsed, task: t, started_at: cur.started_at, ended_at: Date.now() });
-            await stopTaskTimer(t);
-            render();
-            return;
-        }
-
-        // If another task is running, stop it first
-        if (cur && cur.task_guid && cur.task_guid !== t.guid && !cur.paused) {
-            // Auto-pause current and upsert
-            const elapsed = Math.floor((Date.now() - Number(cur.started_at)) / 1000);
-            const totalAccumulated = (cur.accumulated || 0) + elapsed;
-            // Persist for the old task
-            setPersistedSecs(cur.task_guid, totalAccumulated);
-            await postTimesheetLog({
-                seconds: elapsed,
-                task: { guid: cur.task_guid, task_id: cur.task_id, task_name: cur.task_name, project_id: cur.project_id },
-                started_at: cur.started_at,
-                ended_at: Date.now()
-            });
-            await stopTaskTimer({ guid: cur.task_guid });
-            // Clear active
-            clearActive();
-        }
-        // Start or resume this task
-        if (cur && cur.task_guid === t.guid && cur.paused) {
-            // Resume from paused state
-            const now = Date.now();
-            setActive({ ...cur, started_at: now, paused: false, session_date: todayStr() });
-            await startTaskTimer(t);
-        } else {
-            // Start fresh
-            // Seed with persisted seconds for today so it continues from stored value
-            const persisted = getPersistedSecs(t.guid);
-            const now = Date.now();
-            setActive({ task_guid: t.guid, task_id: t.task_id, task_name: t.task_name, project_id: t.project_id, started_at: now, accumulated: persisted, paused: false, session_date: todayStr() });
-            await startTaskTimer(t);
-        }
-        await updateTaskStatus(t, 'In Progress');
-        render();
-    };
-
-    const stopLocalTimer = async (t) => {
-        const cur = getActive();
-        if (!cur || cur.task_guid !== t.guid) return;
-
-        // Calculate total seconds (accumulated + current session if running)
-        let segmentSeconds = 0;
-        let segmentStartedAt = null;
-        if (!cur.paused && cur.started_at) {
-            segmentStartedAt = cur.started_at;
-            segmentSeconds = Math.floor((Date.now() - Number(cur.started_at)) / 1000);
-        }
-        const totalSeconds = Math.max(0, (cur.accumulated || 0) + segmentSeconds);
-
-        // persist and upsert
-        setPersistedSecs(t.guid, totalSeconds);
-        const ok = await postTimesheetLog({ seconds: segmentSeconds, task: t, started_at: segmentStartedAt, ended_at: Date.now() });
-        await stopTaskTimer(t);
-        if (ok) {
-            clearActive();
         }
     };
 
@@ -1197,6 +915,7 @@ export const renderMyTasksPage = async () => {
 
 
         const content = `
+                        <div id="mt-meetings"></div>
                         <div class="mytasks-card">
                         <div class="mytasks-header">
                             <div></div>
@@ -1248,6 +967,7 @@ export const renderMyTasksPage = async () => {
         document.head.appendChild(style);
         
         document.getElementById('app-content').innerHTML = getPageContentHTML('My Tasks', content);
+        mountDailyMeetings(document.getElementById('mt-meetings'), { compact: true });
 
         // events
         const searchEl = document.getElementById('mt-search');
@@ -1887,7 +1607,8 @@ export const renderMyTimesheetPage = async () => {
 
             // Find project name
             const project = projects.find(p => (p.crc6f_projectid || p.id) === row.project_id);
-            const projectName = project ? (project.crc6f_projectname || project.name || row.project_id) : (row.project_name || row.project_id || 'Manual row');
+            const isMeetingRow = row.project_id === 'INT-MEETINGS'; // 22 plan: kept under a hidden project, so no page to open
+            const projectName = isMeetingRow ? 'Daily Meetings' : project ? (project.crc6f_projectname || project.name || row.project_id) : (row.project_name || row.project_id || 'Manual row');
 
             // Task column: show task id + task name where available
             const taskId = String(row.task_id || '').trim();
@@ -1896,7 +1617,7 @@ export const renderMyTimesheetPage = async () => {
                 ? `${taskId} - ${taskName}`
                 : (taskId || taskName || 'Manual Task');
 
-            const rowProjectId = row.project_id || row.projectId || row.project;
+            const rowProjectId = isMeetingRow ? '' : (row.project_id || row.projectId || row.project);
             const rowBoardId = row.board_id || row.boardId || '';
             return `
                 <tr data-row-id="${row.id || idx}" ${row._manual ? 'data-manual="1"' : ''} ${rowProjectId ? `data-project="${encodeURIComponent(rowProjectId)}" ${rowBoardId ? `data-board="${encodeURIComponent(rowBoardId)}"` : ''} class="ts-row-clickable"` : ''}>
@@ -2027,6 +1748,7 @@ export const renderMyTimesheetPage = async () => {
                 <div>Total logged: <strong>${formatTimeDisplay(totalLoggedSecs)}</strong></div>
                 <div>Total billable: <strong>${formatTimeDisplay(totalBillableSecs)}</strong></div>
             </div>
+            <div id="ts-split"></div>
             <div class="ts-table-wrapper">
                 <table class="ts-table">
                     <thead>
@@ -2053,6 +1775,8 @@ export const renderMyTimesheetPage = async () => {
         </div>`;
 
         document.getElementById('app-content').innerHTML = getPageContentHTML('My Timesheet', content);
+        // every add, edit and delete draws this page again, so the split below is always fresh
+        mountWeekStrip(document.getElementById('ts-split'), { employeeId: empId, weekStart: fmt(s) });
 
         // Event handlers
         document.getElementById('ts-prev-week').onclick = () => {
@@ -2354,7 +2078,7 @@ export const renderMyTimesheetPage = async () => {
 
                             const project = projects.find(p => (p.crc6f_projectid || p.id) === row.project_id) || {};
                             const projectId = row.project_id || project.crc6f_projectid || project.id || '';
-                            const projectName = project.crc6f_projectname || project.name || row.project_name || projectId;
+                            const projectName = projectId === 'INT-MEETINGS' ? 'Daily Meetings' : (project.crc6f_projectname || project.name || row.project_name || projectId);
 
                             entries.push({
                                 date: workDate,
@@ -2557,7 +2281,7 @@ export const renderMyTimesheetPage = async () => {
                             </div>
                             <div class="form-field">
                                 <label class="form-label">Project</label>
-                                <div class="input-control">${row.project_id || row.project_name || '-'}</div>
+                                <div class="input-control">${row.project_id === 'INT-MEETINGS' ? 'Daily Meetings' : (row.project_id || row.project_name || '-')}</div>
                             </div>
                             <div class="form-field">
                                 <label class="form-label">Task</label>

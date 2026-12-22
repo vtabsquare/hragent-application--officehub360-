@@ -120,7 +120,7 @@ def recount_project_contributors(project_code):
     try:
         count_url = (
             f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_contributors}"
-            f"?$filter=crc6f_projectid eq '{project_code}'&$count=true&$top=1"
+            f"?$filter=crc6f_projectid eq '{project_code}'&$select={F_GUID}&$count=true"
         )
         cr = get_dataverse_session().get(count_url, headers=headers_local, timeout=15)
         if not cr.ok:
@@ -396,6 +396,76 @@ def add_contributor(project_code):
         current_app.logger.exception("Error in add_contributor")
         return jsonify({"error": str(e)}), 500
 
+
+
+@bp.route("/projects/<project_code>/contributors/bulk", methods=["POST"])
+def add_contributors_bulk(project_code):
+    """22 plan (feature A): {employees: [ids], billingType, assignedDate}. People already in the project are skipped,
+    so sending it twice adds nobody twice. Every person gets their own result."""
+    import callers
+    try:
+        from datetime import date
+        from dataverse_helper import create_record, query_records
+        who = callers.require_caller()
+        if not (who["is_admin"] or who["is_manager"]):
+            raise callers.NotAllowed("Only a manager or admin can add contributors.")
+        body = request.get_json(silent=True) or {}
+        people = body.get("employees")
+        if not isinstance(people, list) or not people or len(people) > 200:
+            return jsonify({"success": False, "error": "Choose between 1 and 200 employees."}), 400
+        billing = body.get("billingType") or "Billable"
+        if billing not in ("Billable", "Non-billable"):
+            return jsonify({"success": False, "error": "billingType must be Billable or Non-billable."}), 400
+        assigned = body.get("assignedDate") or date.today().isoformat()
+        try:
+            date.fromisoformat(str(assigned))
+        except ValueError:
+            return jsonify({"success": False, "error": "assignedDate must be YYYY-MM-DD."}), 400
+        if not project_rules.project_row(project_code):
+            return jsonify({"success": False, "error": "Project not found."}), 404
+
+        names = {callers.emp_id(e.get("crc6f_employeeid")):
+                 f"{e.get('crc6f_firstname') or ''} {e.get('crc6f_lastname') or ''}".strip()
+                 for e in query_records("crc6f_table12s", select="crc6f_employeeid,crc6f_firstname,crc6f_lastname")}
+        already = project_rules.contributor_ids(project_code)
+        added, skipped, errors = [], [], []
+        number = None
+        for eid in dict.fromkeys(callers.emp_id(p) for p in people):
+            if eid in already:
+                skipped.append({"employee_id": eid, "reason": "Already added"})
+                continue
+            if eid not in names:
+                errors.append({"employee_id": eid, "reason": "Employee not found"})
+                continue
+            try:
+                project_rules.check_can_add_contributor(eid)
+            except project_rules.RuleError as rule:
+                errors.append({"employee_id": eid, "reason": rule.message})
+                continue
+            if number is None:
+                number = int(re.sub(r"\D", "", generate_record_id()) or 1)
+            for attempt in range(3):
+                try:
+                    create_record(ENTITY_SET_contributors, {
+                        F_EMP_ID: eid, F_EMP_NAME: names[eid] or eid, F_BILLING: billing, F_ASSIGNED: str(assigned),
+                        F_PROJECT_ID: project_code, F_RECORD_ID: f"REC{number:03d}"})
+                    added.append({"employee_id": eid, "name": names[eid] or eid})
+                    number += 1
+                    break
+                except Exception as err:
+                    number += 1
+                    if attempt == 2 or "23505" not in str(err):
+                        current_app.logger.error("Bulk contributor failed for %s: %s", eid, err)
+                        errors.append({"employee_id": eid, "reason": "Could not be saved"})
+                        break
+        if added:
+            recount_project_contributors(project_code)
+        return jsonify({"success": True, "added": added, "skipped": skipped, "errors": errors}), 200
+    except callers.NotAllowed as no:
+        return no.response()
+    except Exception as e:
+        current_app.logger.exception("Error in add_contributors_bulk")
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 # =========================================

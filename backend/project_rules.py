@@ -131,25 +131,28 @@ def check_can_remove_contributor(project_code, employee_id):
                     "status": t.get("crc6f_taskstatus")} for t in tasks])
 
 
-def check_assignees(project_code, assigned_to, previous=None):
-    """Every newly assigned person must be an active employee. For Real-Time projects they must also be a contributor
-    of the project; Internal Works tasks allow assigning any active employee directly."""
+def assignee_problems(project_code, employee_ids):
+    """{employee: RuleError} for the people who can't be given tasks here. Everyone must be an active employee. For
+    Real-Time projects they must also be a contributor of the project; Internal Works allow any active employee."""
     import employee_scope
+    out = {e: RuleError(f"Employee is inactive: {e}.", 400, code="EMPLOYEE_INACTIVE")
+           for e in employee_ids if employee_scope.is_inactive(e)}
+    rest = [e for e in employee_ids if e not in out]
+    if rest and project_category(project_code) != "internal":
+        members = contributor_ids(project_code)
+        out.update({e: RuleError(f"{e} is not a contributor of this project. Add them to the project first.",
+                                 400, code="NOT_A_CONTRIBUTOR") for e in rest if e not in members})
+    return out
+
+
+def check_assignees(project_code, assigned_to, previous=None):
+    """Raises when a newly assigned person may not be given this project's tasks. People already on the task (previous)
+    are not checked again, so existing tasks keep working."""
     wanted = parse_assignees(assigned_to)
     before = set(parse_assignees(previous))
-    new = [e for e in wanted if e not in before]
-    if not new:
-        return wanted
-    inactive = [e for e in new if employee_scope.is_inactive(e)]
-    if inactive:
-        raise RuleError(f"Employee is inactive: {', '.join(inactive)}.", 400, code="EMPLOYEE_INACTIVE")
-    if project_category(project_code) == "internal":
-        return wanted
-    members = contributor_ids(project_code)
-    outsiders = [e for e in new if e not in members]
-    if outsiders:
-        raise RuleError(f"{', '.join(outsiders)} is not a contributor of this project. Add them to the project first.",
-                        400, code="NOT_A_CONTRIBUTOR")
+    problems = assignee_problems(project_code, [e for e in wanted if e not in before])
+    if problems:
+        raise next(iter(problems.values()))
     return wanted
 
 

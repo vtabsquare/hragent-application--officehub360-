@@ -175,6 +175,12 @@ from projects_extra import bp_projects_extra  # 18 plan: version sections, inter
 app.register_blueprint(bp_projects_extra)
 from holiday_bulk import bp_holiday_bulk  # 18 plan P8: holiday upload from CSV / Excel / picture
 app.register_blueprint(bp_holiday_bulk)
+from meetings import bp_meetings, setup_meeting_scheduler  # 22 plan (v1.2)
+app.register_blueprint(bp_meetings)
+from checklists import bp_checklists
+app.register_blueprint(bp_checklists)
+from time_summary import bp_time_summary
+app.register_blueprint(bp_time_summary)
 from agent_records import bp as agent_records_bp
 app.register_blueprint(agent_records_bp)  # read-only: the values behind a change an agent prepares
 
@@ -207,6 +213,12 @@ try:
     _setup_attendance_scheduler(app)
 except Exception as _sched_err:
     print(f"[WARN] Failed to start attendance scheduler: {_sched_err}")
+
+# 22 plan: starts the daily meetings on time (daemon thread)
+try:
+    setup_meeting_scheduler()
+except Exception as _meet_err:
+    print(f"[WARN] Failed to start the meeting timer: {_meet_err}")
 
     print(f"[WARN] Failed to start FaceAuth alert scheduler: {_faceauth_sched_err}")
 
@@ -8076,8 +8088,11 @@ def list_projects():
             "crc6f_estimationcost,crc6f_noofcontributors,crc6f_projectdescription,"
             "crc6f_hr_projectheaderid,createdon"
         )
-        url = f"{RESOURCE}/api/data/v9.2/{entity_set}?{select},statecode,crc6f_projectcategory&$top=5000"
+        url = f"{RESOURCE}/api/data/v9.2/{entity_set}?{select},statecode,crc6f_projectcategory,crc6f_internalmode&$top=5000"
         resp = get_dataverse_session().get(url, headers=headers, timeout=15)
+        if resp.status_code != 200:  # sql/019 not run yet: read without the category type
+            url = f"{RESOURCE}/api/data/v9.2/{entity_set}?{select},statecode,crc6f_projectcategory&$top=5000"
+            resp = get_dataverse_session().get(url, headers=headers, timeout=15)
         if resp.status_code != 200:  # sql/018 not run yet: read without the category column
             url = f"{RESOURCE}/api/data/v9.2/{entity_set}?{select},statecode&$top=5000"
             resp = get_dataverse_session().get(url, headers=headers, timeout=15)
@@ -8122,6 +8137,7 @@ def list_projects():
                 "crc6f_hr_projectheaderid": r.get("crc6f_hr_projectheaderid"),
                 "createdon": r.get("createdon"),
                 "crc6f_projectcategory": project_rules.project_category(r),
+                "crc6f_internalmode": r.get("crc6f_internalmode") or "standard",
                 "statecode": r.get("statecode") or 0,
             }
             try:
@@ -8129,6 +8145,8 @@ def list_projects():
                     continue
             except (TypeError, ValueError):
                 pass
+            if item["crc6f_projectid"] == "INT-MEETINGS":  # 22 plan: only holds the daily meeting time
+                continue
             if category_filter in project_rules.CATEGORIES and item["crc6f_projectcategory"] != category_filter:
                 continue
             if q and not (match(item["crc6f_projectid"]) or match(item["crc6f_projectname"]) or match(item["crc6f_client"])):
@@ -8222,9 +8240,17 @@ def create_project():
             return jsonify(rule.body()), rule.status
         if category != "realtime":
             payload["crc6f_projectcategory"] = category
+        # 22 plan: internal categories are standard, recurring (daily meetings) or checklist
+        mode = str(data.get("crc6f_internalmode") or "standard").strip().lower()
+        if mode not in ("standard", "recurring", "checklist") or (mode != "standard" and category != "internal"):
+            return jsonify({"success": False, "error": "crc6f_internalmode must be standard, recurring or checklist, for an internal category."}), 400
+        if mode != "standard":
+            payload["crc6f_internalmode"] = mode
         try:
             created = create_record(entity_set, payload)
         except Exception as create_err:
+            if "crc6f_internalmode" in str(create_err):
+                return jsonify({"success": False, "error": "This category type needs the 019 database update first (sql/019_officehub360_v1_2.sql)."}), 409
             if "crc6f_projectcategory" in str(create_err):
                 return jsonify({"success": False, "error": "Internal projects need the 018 database update first (sql/018_officehub360_enhancements.sql)."}), 409
             raise

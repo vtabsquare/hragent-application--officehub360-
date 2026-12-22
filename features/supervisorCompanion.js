@@ -12,8 +12,10 @@ import { API_BASE_URL } from '../config.js';
 import { fetchAttendanceStatus, isCheckedIn, getTotalSecondsToday } from './attendanceRenderer.js';
 import { detect, rankTasks, weekSummary, activeTaskSeconds, mondayOf as weekStartDate, isEndOfDay, END_OF_DAY, hm } from './timeTrackerAgent.js';
 import { agentApi } from './agentApi.js';
-import { showDialog, showToast, mountDock, isDialogOpen } from './supervisorUI.js';
+import { showDialog, showToast, showPlainToast, mountDock, isDialogOpen } from './supervisorUI.js';
 import { taskLabel } from './taskLabel.js';
+import { isEnabled } from './featureFlags.js';
+import * as meetings from './dailyMeetings.js';
 import { isSuperAdminUser } from '../utils/accessControl.js';
 
 const BASE = API_BASE_URL.replace(/\/$/, '');
@@ -106,7 +108,9 @@ async function taskRunning() {
   } catch { /* ignore */ }
   const res = await getJSON(`/api/time-entries/active/${encodeURIComponent(state.user?.id)}`);
   if (!res?.success) return null; // unknown: do not nag
-  return !!res.active_timer;
+  if (res.active_timer) return true;
+  await meetings.refreshMeetings(); // 22 plan: a running meeting is work too
+  return !!meetings.runningMeeting();
 }
 
 async function openTasksOrNull() {
@@ -228,7 +232,7 @@ async function askTask(justCheckedIn, direct = false) {
     icon: justCheckedIn ? 'fa-check' : 'fa-stopwatch',
     eyebrow: 'Supervisor · Time Tracker Agent',
     topic: direct ? '' : justCheckedIn ? 'your first task today' : 'your task timer',
-    still: () => isCheckedIn() && !(activeTimer() && !activeTimer().paused),
+    still: () => isCheckedIn() && !(activeTimer() && !activeTimer().paused) && !meetings.runningMeeting(),
     nudge: none ? 'You’re checked in, but you have no open task.'
       : justCheckedIn ? 'You’re checked in. Which task shall I start for you?' : 'You’re checked in, but no task is running. Which one shall I start?',
     openLabel: none ? 'Open' : 'Choose a task',
@@ -653,6 +657,84 @@ async function expectedCheckoutNotices(justCheckedIn) {
   }
 }
 
+// ------------------------------------------------- daily meetings (22 plan, B1)
+const WARN_MS = 5 * 60000;
+let watching = false;
+
+/** A scheduled meeting that should have started by itself since the last look. */
+const startedSinceLastLook = () => {
+  const lastLook = meetings.serverNow() - meetings.meetingsAge();
+  const today = meetings.meetingsToday();
+  return !!today && today.meetings.some((m) => {
+    if (!m.auto_start || !m.is_active) return false;
+    const at = Date.parse(`${today.today}T${m.start_time}:00+05:30`) + 25000; // the server looks every 20 seconds
+    return at > lastLook && at <= meetings.serverNow();
+  });
+};
+
+/** Says that a meeting started by itself, and asks five minutes before its planned end. Ignored, the meeting runs on. */
+async function watchMeetings() {
+  if (watching || document.hidden || !state.authenticated || !isEnabled('DAILY_MEETINGS') || isSuperAdminUser()) return;
+  watching = true;
+  try {
+    if (meetings.meetingsAge() > TICK_MS || startedSinceLastLook()) await meetings.refreshMeetings();
+    const run = meetings.runningMeeting();
+    if (!run) return;
+    if (run.auto_started && load('meeting_started') !== run.session_id) {
+      save('meeting_started', run.session_id);
+      const task = activeTimer()?.paused ? ` “${taskLabel(activeTimer(), 'Your task')}” is paused until it ends.` : '';
+      // the slide-in card: seen at once, also when other agent messages are waiting
+      showPlainToast({ tone: 'good', icon: 'fa-people-group', kicker: 'Time Tracker Agent', title: `${run.name} has started`,
+        message: `Its timer is running.${task} Stop it if you are not joining.`, action: 'Show my meetings', onAction: toMyTasks, duration: 20000, key: 'meeting-started' });
+    }
+    const end = Date.parse(run.planned_end_at || '');
+    const cycle = `${run.session_id}|${run.planned_end_at}`;
+    if (!end || run.prompt_answered || meetings.serverNow() < end - WARN_MS || load('meeting_asked') === cycle) return;
+    save('meeting_asked', cycle);
+    askExtend(run, end);
+  } catch (err) {
+    console.warn('[SUPERVISOR] meeting check skipped:', err);
+  } finally {
+    watching = false;
+  }
+}
+
+async function askExtend(run, end) {
+  const left = Math.ceil((end - meetings.serverNow()) / 60000);
+  const same = () => meetings.runningMeeting()?.session_id === run.session_id;
+  const extend = (minutes) => async () => {
+    await meetings.extendMeeting(run.session_id, minutes);
+    return { title: `${minutes} more minutes`, text: 'I’ll ask again five minutes before the new end.' };
+  };
+  await showDialog({
+    tone: 'warn', icon: 'fa-hourglass-end', eyebrow: 'Supervisor · Time Tracker Agent', topic: `the end of ${run.name}`, still: same,
+    nudge: left > 0 ? `Your ${run.name} ends in ${left} minute${left === 1 ? '' : 's'}. Extend it?` : `Your ${run.name} has reached its planned end and is still running. Extend it?`,
+    title: run.name, message: 'The timer keeps running until you stop it.',
+    quick: [
+      { id: 'add5', main: true, label: '+5 min', busy: 'Extending…', run: extend(5) },
+      { id: 'add10', main: true, label: '+10 min', busy: 'Extending…', run: extend(10) },
+      { id: 'stop', label: 'Stop now', busy: 'Stopping…', run: async () => {
+        const res = await meetings.stopMeeting(run.session_id);
+        return { title: 'Meeting stopped', text: res.timesheet_saved === false && !res.already_stopped ? 'Your time is kept and will reach your timesheet shortly.' : 'The time is on your timesheet.' };
+      } },
+      { id: 'dismiss', label: 'Dismiss', run: async () => { await meetings.dismissExtend(run.session_id); } },
+    ],
+  });
+}
+
+// ------------------------------------------------ daily checklists (22 plan, B2)
+/** Once a day, after the reminder time: what is still unticked. The server decides who and what. */
+async function checklistReminder() {
+  if (!isEnabled('DAILY_CHECKLISTS') || doneToday('checklist') || isDialogOpen()) return;
+  const open = (await getJSON('/api/checklists/pending'))?.items || [];
+  if (!open.length) return;
+  markToday('checklist');
+  const n = open.length;
+  showToast({ tone: 'warn', icon: 'fa-list-check', kicker: 'Time Tracker Agent', title: `You have ${n} checklist item${n > 1 ? 's' : ''} still open today`,
+    message: `${open.slice(0, 3).map((i) => i.title).join(' · ')}${n > 3 ? ` · and ${n - 3} more` : ''}`,
+    action: 'Open the checklist', onAction: () => go(`#/time-internal-works?id=${encodeURIComponent(open[0].project_id)}`), duration: 0, key: 'checklist', topic: 'your daily checklist', lead: 'Shall we tick them off?' });
+}
+
 // -------------------------------------------------------------------- loop
 async function tick() {
   if (busy || document.hidden || !state.authenticated) return;
@@ -685,6 +767,7 @@ async function tick() {
     }
     if (!isDialogOpen()) await weekReview();
     if (att?.active) await runTimeTracker(true);
+    if (att?.active) await checklistReminder();
     if (Date.now() - lastInboxAt > INBOX_MS) await checkInbox();
     await attendanceRecap();
     updateBadge();
@@ -711,7 +794,7 @@ function dockItems() {
       subtitle: summary.checkedIn ? 'Your day is running' : 'Let me do it for you',
       run: () => (summary.checkedIn ? go('#/attendance-my') : offerCheckIn({ force: true })),
     },
-    { icon: 'fa-stopwatch', title: 'My Tasks', subtitle: summary.taskRunning ? 'A task timer is running' : 'No task running', run: () => go('#/time-my-tasks') },
+    { icon: 'fa-stopwatch', title: 'My Tasks', subtitle: meetings.runningMeeting() ? `${meetings.runningMeeting().name} is running` : summary.taskRunning ? 'A task timer is running' : 'No task running', run: () => go('#/time-my-tasks') },
     { icon: 'fa-flag-checkered', title: 'My week', subtitle: 'Review hours and submit', run: () => weekReview({ force: true }) },
     { icon: 'fa-inbox', title: 'Inbox', subtitle: summary.pending ? `${summary.pending} awaiting approval` : 'Nothing pending', run: () => go('#/inbox') },
     { icon: 'fa-calendar-check', title: 'Yesterday’s attendance', subtitle: 'Show the recap again', run: () => { save('day_recap', ''); attendanceRecap(); } },
@@ -755,6 +838,9 @@ export function initSupervisorCompanion() {
   checkedInSince = Date.now() - TASK_GRACE_MIN * 60000 + 90000; // already checked in on load: ask after ~90s
   setTimeout(tick, 3500);
   setInterval(tick, TICK_MS);
+  setTimeout(watchMeetings, 5000);
+  setInterval(watchMeetings, 15000);
+  window.addEventListener('meetingChanged', () => setTimeout(watchMeetings, 1500));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(tick, 1500); });
   // pressing the app's own button: react within seconds, not at the next minute
   document.addEventListener('click', (e) => { if (e.target.closest?.('#timer-btn, .toggle-timer')) setTimeout(tick, 6000); }, true);

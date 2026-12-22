@@ -6,6 +6,7 @@ import { apiBase } from '../../config.js';
 import { getTotalSecondsToday, isCheckedIn } from '../attendanceRenderer.js';
 import { fetchEmployeeLeaves } from '../leaveApi.js';
 import { activeTimer, empId } from '../homeL1.js';
+import { runningMeeting } from '../dailyMeetings.js';
 import { detect, hm, runningSegment } from '../timeTrackerAgent.js';
 import { showDialog, isDialogOpen } from '../supervisorUI.js';
 import { extendSupervisor } from '../supervisorCompanion.js';
@@ -110,7 +111,7 @@ async function attention(openTasks) {
     if (long) {
         rows.push([`“${long.name}” running`, hm(long.seconds)]);
         buttons.push({ label: 'Pause it', do: () => pressTimer(long.guid, long.name, false) });
-    } else if (isCheckedIn() && (!active || active.paused)) {
+    } else if (isCheckedIn() && (!active || active.paused) && !runningMeeting()) {
         rows.push(['Task timer', 'None running']);
         buttons.push({ label: 'Start a task', ask: 'Start a task timer' });
     }

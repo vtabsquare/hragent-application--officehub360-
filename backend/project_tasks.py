@@ -4,6 +4,7 @@ import requests, os, re
 from dotenv import load_dotenv
 from dataverse_helper import get_access_token, get_dataverse_session, get_supabase
 import project_rules
+from callers import NotAllowed
 
 tasks_bp = Blueprint("project_tasks", __name__, url_prefix="/api")
 
@@ -316,13 +317,21 @@ def update_task(guid):
             payload["crc6f_startdate"] = body.get("start_date") or None
 
         # 18 plan P6: new assignees must be active contributors; done/reopened keeps completedon right
-        if "assigned_to" in body or "task_status" in body:
+        if "assigned_to" in body or "task_status" in body or "task_name" in body:
             current = {}
             try:
                 from dataverse_helper import get_record
                 current = get_record(ENTITY_SET_TASKS, guid) or {}
             except Exception:
                 current = {}
+            # 22 plan, step 0: only a team lead, manager or admin gives a task to someone else or renames it
+            if any(k in body and str(body.get(k) or "").strip() != str(current.get(allowed_fields[k]) or "").strip()
+                   for k in ("assigned_to", "task_name")):
+                import callers
+                import roles
+                who = callers.require_caller()
+                if not (who["is_admin"] or who["is_manager"] or who.get("level") == roles.TEAM_LEAD):
+                    raise callers.NotAllowed("Only a team lead, manager or admin can reassign or rename a task.")
             if "assigned_to" in body and current.get("crc6f_projectid"):
                 try:
                     project_rules.check_assignees(current.get("crc6f_projectid"), body.get("assigned_to"),
@@ -354,8 +363,86 @@ def update_task(guid):
         else:
             return jsonify({"success": False, "error": res.text}), res.status_code
 
+    except NotAllowed as no:
+        return no.response()
     except Exception as e:
         current_app.logger.exception("Error updating task")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+MAX_BULK_TASKS = 200
+
+
+@tasks_bp.route("/projects/<project_code>/tasks/assign", methods=["POST"])
+def assign_tasks_bulk(project_code):
+    """22 plan (feature A): {task_guids, employee_ids, mode: 'add' | 'replace'}. 'add' keeps whoever is on the task in
+    the database now, not what the browser loaded earlier. Every task gets its own result."""
+    try:
+        import callers
+        import roles
+        from dataverse_helper import query_records
+        who = callers.require_caller()
+        if not (who["is_admin"] or who["is_manager"] or who.get("level") == roles.TEAM_LEAD):
+            raise NotAllowed("Only a team lead, manager or admin can assign tasks.")
+        body = request.get_json(silent=True) or {}
+        guids, people, mode = body.get("task_guids"), body.get("employee_ids"), body.get("mode") or "add"
+        if not isinstance(guids, list) or not guids or len(guids) > MAX_BULK_TASKS:
+            return jsonify({"success": False, "error": f"Choose between 1 and {MAX_BULK_TASKS} tasks."}), 400
+        if not isinstance(people, list) or not people or len(people) > 100:
+            return jsonify({"success": False, "error": "Choose at least one person."}), 400
+        if mode not in ("add", "replace"):
+            return jsonify({"success": False, "error": "mode must be add or replace."}), 400
+        people = list(dict.fromkeys(callers.emp_id(p) for p in people))
+        if not project_rules.project_row(project_code):
+            return jsonify({"success": False, "error": "Project not found."}), 404
+
+        names = {callers.emp_id(e.get("crc6f_employeeid")):
+                 f"{e.get('crc6f_firstname') or ''} {e.get('crc6f_lastname') or ''}".replace(",", " ").strip()
+                 for e in query_records("crc6f_table12s", select="crc6f_employeeid,crc6f_firstname,crc6f_lastname")}
+        problems = project_rules.assignee_problems(project_code, people)
+        problems.update({p: project_rules.RuleError(f"{p} was not found.") for p in people if p not in names})
+        url = f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_TASKS}?$filter=crc6f_projectid eq '{project_code}'"
+        res = get_dataverse_session().get(url, headers=headers(), timeout=30)  # no $top: the adapter reads every page
+        if not res.ok:
+            return jsonify({"success": False, "error": res.text}), res.status_code
+        tasks = {str(t.get("crc6f_hr_taskdetailsid")): t for t in res.json().get("value", [])}
+
+        updated, skipped, errors = [], [], []
+        for guid in dict.fromkeys(str(g) for g in guids):
+            task = tasks.get(guid)
+            if not task:
+                errors.append({"guid": guid, "task_id": "", "reason": "This task isn't in this project."})
+                continue
+            note = {"guid": guid, "task_id": task.get("crc6f_taskid"), "task_name": task.get("crc6f_taskname")}
+            stored = str(task.get("crc6f_assignedto") or "").strip()
+            on_task = project_rules.parse_assignees(stored)
+            new = [p for p in people if p not in on_task]
+            bad = next((problems[p] for p in new if p in problems), None)
+            if bad:
+                errors.append({**note, "reason": bad.message})
+                continue
+            if not new and (mode == "add" or set(on_task) == set(people)):
+                skipped.append({**note, "reason": "Already assigned"})
+                continue
+            tokens = [f"{p}:{names[p]}" if names.get(p) else p for p in (new if mode == "add" else people)]
+            value = ", ".join(([stored.rstrip(", ")] if mode == "add" and stored else []) + tokens)
+            change = {"crc6f_assignedto": value}
+            if not task.get("crc6f_assigneddate"):
+                from time_tracking import ist_today
+                change["crc6f_assigneddate"] = ist_today().isoformat()
+            try:
+                project_rules.save_task(guid, change)
+                updated.append({**note, "assigned_to": value})
+            except Exception as err:
+                current_app.logger.error("Bulk assign failed for %s: %s", guid, err)
+                long = "22001" in str(err) or "too long" in str(err)
+                errors.append({**note, "reason": "Too many people for this task until the 019 database update is run."
+                               if long else "Could not be saved."})
+        return jsonify({"success": True, "updated": updated, "skipped": skipped, "errors": errors}), 200
+    except NotAllowed as no:
+        return no.response()
+    except Exception as e:
+        current_app.logger.exception("Error in assign_tasks_bulk")
         return jsonify({"success": False, "error": str(e)}), 500
 
 

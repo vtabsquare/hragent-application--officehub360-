@@ -71,6 +71,13 @@ RULES = [
     ("lead", {"POST"}, r"^/api/projects/<[^>]+>/boards$"),
     ("lead", {"PATCH"}, r"^/api/boards/<[^>]+>$"),
     ("lead", {"PUT"}, r"^/api/projects/<[^>]+>/versions/<[^>]+>/section$"),
+    # 22 plan (v1.2): bulk task assignment is for team leads, managers and admins
+    ("lead", {"POST"}, r"^/api/projects/<[^>]+>/tasks/assign$"),
+    # your own meeting timer and checklist ticks; setting them up needs a manager or admin
+    ("self", {"POST"}, r"^/api/meetings/<[^>]+>/(start|stop|extend)$"),
+    ("manage", {"POST", "PATCH"}, r"^/api/meetings(/|$)"),
+    ("self", {"POST"}, r"^/api/checklists/<[^>]+>/toggle$"),
+    ("manage", {"POST", "PATCH"}, r"^/api/checklists(/|$)"),
     ("manage", None, r"^/api/(clients|projects|boards|contributors)(/|$)"),
 ]
 
@@ -168,6 +175,8 @@ UNTRACKED = [
     ("POST", r"^/api/time-entries/start$", "The task timer"),
     ("POST", r"^/api/time-tracker/(task-log|timesheet/submit)$", "The timesheet"),
     ("PUT", r"^/api/time-tracker/logs/exact$", "The timesheet"),
+    ("POST", r"^/api/meetings/<[^>]+>/start$", "The meeting timer"),
+    ("POST", r"^/api/checklists/<[^>]+>/toggle$", "The daily checklist"),
     ("POST", r"^/api/attendance/submit(-to-inbox)?$", "Submitting attendance"),
 ]
 

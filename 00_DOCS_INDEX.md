@@ -21,5 +21,7 @@ Read top to bottom. Each plan is followed by the document that reports what was 
 | 15 | [15_AGENT_ACTION_PLAN.md](15_AGENT_ACTION_PLAN.md) | Plan | Agents that do the work, not only alert: the action for each of the 145 alerts |
 | 16 | [16_REVIEW_PLAN.md](16_REVIEW_PLAN.md) | Plan | The manager's review: super admin, agents that act, prompt box, own scenarios, new dashboard sections |
 | 17 | [17_REVIEW_CLOSURE_REPORT.md](17_REVIEW_CLOSURE_REPORT.md) | Report | 16 point by point: what changed and where, what to do before deploying, the off switches |
+| 22 | [22_OFFICEHUB360_V1_2_FINAL_IMPLEMENTATION_PLAN.md](22_OFFICEHUB360_V1_2_FINAL_IMPLEMENTATION_PLAN.md) | Plan | Version 1.2: bulk assign, daily meetings, checklists, Tasks vs. Meetings |
+| 23 | [23_OFFICEHUB360_V1_2_CLOSURE_REPORT.md](23_OFFICEHUB360_V1_2_CLOSURE_REPORT.md) | Report | 22 closed: what was built, tests, what to do before deploying |
 
 Developer notes: [agents/README.md](agents/README.md). Settings: [agents/.env.example](agents/.env.example).

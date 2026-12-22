@@ -43,6 +43,7 @@ const loaders = {
   "/time-my-tasks": async () => (await import('./pages/shared.js')).renderMyTasksPage,
   "/time-my-timesheet": async () => (await import('./pages/shared.js')).renderMyTimesheetPage,
   "/time-team-timesheet": async () => (await import('./pages/shared.js')).renderTeamTimesheetPage,
+  "/time-summary": async () => (await import('./pages/timeSummary.js')).renderTimeSummaryPage, // 22 plan: tasks vs. meetings
   "/time-clients": async () => (await import('./pages/shared.js')).renderTTClientsPage,
   "/time-projects": async () => (await import('./pages/projects.js')).renderProjectsRoute,
   // plan 20 (5): Internal Works has its own page below Projects (same permission as Projects)
@@ -132,6 +133,11 @@ export const router = async () => {
     return;
   }
 
+  if (path === '/time-summary' && !isEnabled('TIME_SUMMARY')) {
+    window.location.replace('#/');
+    return;
+  }
+
   // Chat and Meet modules are disabled for testing — redirect to home
   if (path === '/chat' || path === '/meet') {
     window.location.hash = '#/';
@@ -184,6 +190,12 @@ export const router = async () => {
   if (path === '/time-team-timesheet') {
     if (!canViewApplication('time_team_timesheet')) {
       renderAccessDenied("#/time-my-timesheet");
+      return;
+    }
+  }
+  if (path === '/time-summary') {
+    if (!canViewApplication('time_my_timesheet') && !canViewApplication('time_team_timesheet')) {
+      renderAccessDenied("#/");
       return;
     }
   }

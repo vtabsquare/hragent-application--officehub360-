@@ -649,6 +649,12 @@ const setupRealtimeCallClient = () => {
       .then((m) => m.initSupervisorCompanion())
       .catch((e) => console.warn('[SUPERVISOR] companion unavailable', e));
 
+    // 22 plan: a daily meeting started or stopped on the server; every screen that shows meetings listens for this
+    socket.on('meeting:changed', (msg) => {
+      const who = String(msg?.employee_id || '').trim().toUpperCase();
+      if (who && who === String(user?.id || rawId || '').trim().toUpperCase()) window.dispatchEvent(new CustomEvent('meetingChanged', { detail: msg }));
+    });
+
     // Expose for Meet page so it can cancel the call via socket.
     try {
       window.__emitMeetCallCancel = (payload) => {

@@ -25,6 +25,9 @@ import {
 } from "../features/projectsVtab.js";
 import "../features/projectsVtab.css";
 import { fetchWithTimeout, readJson } from "../utils/fetchWithTimeout.js";
+import { openBulkAdd, openBulkAssign } from "../features/bulkAssign.js";
+import { mountDailyMeetings } from "../features/dailyMeetings.js";
+import { mountChecklist } from "../features/dailyChecklists.js";
 
 // // ROLE CHECKER
 // function getUserRole() {
@@ -1111,6 +1114,7 @@ async function fetchProjects() {
       description: r.crc6f_projectdescription || "",
       manager: r.crc6f_manager || "",
       category: String(r.crc6f_projectcategory || "realtime").toLowerCase() === "internal" ? "internal" : "realtime",
+      mode: r.crc6f_internalmode || "standard",
     }));
     // persist to localStorage so details page can read it
     const lsItems = projectsCache.map((p) => ({
@@ -1170,6 +1174,19 @@ function projectFormHTML(p = {}) {
           </div>
           ${p._recordId ? '<small class="form-section-copy">The category can only change while the project has no tasks.</small>' : ""}
         </div>
+        ${p._recordId || !(isEnabled("DAILY_MEETINGS") || isEnabled("DAILY_CHECKLISTS")) ? "" : `
+        <div class="form-field with-icon" id="pj-mode-field" ${p.category === "internal" ? "" : "hidden"}>
+          <label class="form-label" for="pj-mode">Category type</label>
+          <div class="input-wrapper">
+            <i class="fa-solid fa-list-check"></i>
+            <select class="input-control" id="pj-mode">
+              <option value="standard">Standard internal tasks</option>
+              ${isEnabled("DAILY_MEETINGS") ? '<option value="recurring">Recurring tasks (daily meetings)</option>' : ""}
+              ${isEnabled("DAILY_CHECKLISTS") ? '<option value="checklist">Day-to-day checklist</option>' : ""}
+            </select>
+          </div>
+          <small class="form-section-copy" id="pj-mode-hint"></small>
+        </div>`}
 
         <div class="form-field with-icon" ${isEnabled("CLIENTS_SECTION") ? "" : 'style="display:none" data-hidden-by-flag="CLIENTS_SECTION"'}>
           <label class="form-label" for="pj-client">Client</label>
@@ -1246,6 +1263,21 @@ export function showProjectModal(p) {
     projectFormHTML(p || {}),
     "pj-save"
   );
+
+  const modeSelect = document.getElementById("pj-mode");
+  if (modeSelect) {
+    const hints = {
+      standard: "One-off tasks, as today.",
+      recurring: "Meetings that come back every day, with a timer.",
+      checklist: "Items to tick off every day. No due date, no timer, not in My Tasks.",
+    };
+    const showHint = () => { document.getElementById("pj-mode-hint").textContent = hints[modeSelect.value]; };
+    modeSelect.addEventListener("change", showHint);
+    showHint();
+    document.getElementById("pj-category")?.addEventListener("change", (e) => {
+      document.getElementById("pj-mode-field").hidden = e.target.value !== "internal";
+    });
+  }
 
   // ✅ Enforce Start-End date validation inside Add/Edit modal
   const startInput = document.getElementById("pj-start");
@@ -1401,6 +1433,8 @@ async function handleSaveProject(p) {
 
   if (!p || !p._recordId) {
     // create
+    const mode = document.getElementById("pj-mode")?.value;
+    if (category === "internal" && mode && mode !== "standard") payload.crc6f_internalmode = mode;
     const res = await fetch(PROJECTS_API, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1896,11 +1930,18 @@ const renderProjectDetails = (id, tab) => {
   if (tab === "contributors") {
     const add = document.getElementById("ctr-add");
     if (add) {
-      if (canManage) {
-        add.addEventListener("click", () => showContributorModal(id, null));
-      } else {
-        add.style.display = "none";
-      }
+      add.hidden = !canManage;
+      if (canManage) add.addEventListener("click", () => showContributorModal(id, null));
+    }
+    const bulk = document.getElementById("ctr-bulk");
+    if (bulk && canManage && isEnabled("BULK_ASSIGN")) {
+      bulk.hidden = false;
+      bulk.addEventListener("click", () => openBulkAdd(bulkContext(id)));
+    }
+    const assign = document.getElementById("ctr-assign");
+    if (assign && canBulkAssign(id)) {
+      assign.hidden = false;
+      assign.addEventListener("click", () => openBulkAssign(bulkContext(id)));
     }
     fetchContributors(id);
   }
@@ -2219,7 +2260,11 @@ const contributorsTab = (p) => {
     <div class="contributors-section" style="padding:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
         <h4 style="margin:0; font-size:16px; color:#333;">Project Contributors</h4>
-        <button id="ctr-add" class="btn btn-primary">ADD CONTRIBUTOR</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="ctr-assign" class="btn btn-secondary" hidden>ASSIGN TASKS</button>
+          <button id="ctr-bulk" class="btn btn-secondary" hidden>ADD SEVERAL</button>
+          <button id="ctr-add" class="btn btn-primary" hidden>ADD CONTRIBUTOR</button>
+        </div>
       </div>
       <div id="contributors-container" class="table-container">
         <div class="placeholder-text">Loading contributors...</div>
@@ -2227,6 +2272,24 @@ const contributorsTab = (p) => {
     </div>
   `;
 };
+
+// 22 plan (feature A): what the bulk pop-ups need to know about a project
+const bulkContext = (projectId) => {
+  const project = projectsCache.find((p) => p.id === projectId) || {};
+  return {
+    projectId,
+    projectName: project.name || projectId,
+    internal: projectCategory(project) === "internal",
+    onDone: () => {
+      if (document.getElementById("contributors-container")) fetchContributors(projectId);
+      else if (workspaceData?.projectId === projectId) reloadWorkspace();
+    },
+  };
+};
+/** Meeting and checklist categories have no tasks to assign. */
+const canBulkAssign = (projectId) =>
+  isEnabled("BULK_ASSIGN") && getProjectAccess().canManageTasks &&
+  (projectsCache.find((p) => p.id === projectId)?.mode || "standard") === "standard";
 
 // ---------------------- Contributors backend helpers ----------------------
 async function fetchContributors(projectId) {
@@ -2260,6 +2323,7 @@ function renderContributorsList(projectId, list) {
   if (!container) return;
 
   const { canManage } = getProjectAccess();
+  const canAssign = canBulkAssign(projectId);
 
   if (!list || list.length === 0) {
     container.innerHTML = `<table class="table"><tbody><tr><td colspan="5" class="placeholder-text">No contributors added</td></tr></tbody></table>`;
@@ -2268,8 +2332,12 @@ function renderContributorsList(projectId, list) {
 
   const rows = list
     .map((c) => {
-      const actionsCell = canManage
+      const assignBtn = canAssign
+        ? `<button class="btn btn-secondary btn-sm ctr-assign" data-emp="${escapeHtml(c.employee_id || c.employeeId || "")}">Assign</button>`
+        : "";
+      const actionsCell = !canManage && canAssign ? `<td style="text-align:right;">${assignBtn}</td>` : canManage
         ? `<td style="text-align:right;">
+        ${assignBtn}
         <button class="icon-btn ctr-edit" data-record="${encodeURIComponent(
           c.record_id || c.contributor_id || ""
         )}" title="Edit"><i class="fa-solid fa-pen-to-square"></i></button>
@@ -2300,12 +2368,18 @@ function renderContributorsList(projectId, list) {
       <th>Employee Name</th>
       <th>Designation</th>
       <th>Billing</th>
-      ${canManage ? '<th style="text-align:right;">Actions</th>' : ""}
+      ${canManage || canAssign ? '<th style="text-align:right;">Actions</th>' : ""}
     </tr>
   </thead>
 
     <tbody>${rows}</tbody></table>
   `;
+
+  container.querySelectorAll(".ctr-assign").forEach((b) =>
+    b.addEventListener("click", () =>
+      openBulkAssign({ ...bulkContext(projectId), preselect: [String(b.dataset.emp).trim().toUpperCase()] })
+    )
+  );
 
   if (!canManage) return;
 
@@ -4694,7 +4768,8 @@ const ownerNames = (assignedTo) =>
     .join(", ");
 
 function categoryProjects(category = workspaceState.category) {
-  return projectsCache.filter((p) => projectCategory(p) === category);
+  // 22 plan: INT-MEETINGS only holds the meeting time, it is never a category people open
+  return projectsCache.filter((p) => projectCategory(p) === category && p.id !== "INT-MEETINGS");
 }
 
 function renderProjectRows(selectedId, canManage) {
@@ -4972,6 +5047,8 @@ function renderWorkspaceMain() {
   const filtering = Boolean(dateKey || String(query || "").trim());
   const kpis = computeKpis({ category, versions, tasksByVersion, phases: PHASE_KEYS });
   const datePill = dateKey ? dateRailLabels(dateKey).main : "All dates";
+  // 22 plan: a category for daily meetings or a checklist has its own panel instead of a task list
+  const dailyMode = category === "internal" && project.mode !== "standard" ? project.mode : "";
 
   const header = `
     <div class="vt-header">
@@ -4981,17 +5058,18 @@ function renderWorkspaceMain() {
           <div class="vt-header-sub">
             <span class="vt-pill">${category === "internal" ? "Internal work" : "Real-time project"}</span>
             <span class="vt-pill"><i class="fa-regular fa-calendar"></i> ${datePill}</span>
-            <span>${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}${category === "realtime" ? ` · ${workspaceData.boards.length} ${workspaceData.boards.length === 1 ? "version" : "versions"}` : ""}</span>
+            <span${dailyMode && !tasks.length ? " hidden" : ""}>${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}${category === "realtime" ? ` · ${workspaceData.boards.length} ${workspaceData.boards.length === 1 ? "version" : "versions"}` : ""}</span>
           </div>
         </div>
         <div class="vt-header-actions">
           <a class="vt-btn" href="#/time-projects?id=${encodeURIComponent(project.id)}&tab=contributors"><i class="fa-solid fa-users"></i> Contributors</a>
-          <button class="vt-btn ${readPref("insightsHidden", false) ? "" : "is-active"}" id="vt-toggle-insights" type="button" aria-expanded="${readPref("insightsHidden", false) ? "false" : "true"}" aria-controls="vt-insights-panel"><i class="fa-solid fa-chart-simple"></i> Insights</button>
+          <button ${dailyMode && !tasks.length ? "hidden" : ""} class="vt-btn ${readPref("insightsHidden", false) ? "" : "is-active"}" id="vt-toggle-insights" type="button" aria-expanded="${readPref("insightsHidden", false) ? "false" : "true"}" aria-controls="vt-insights-panel"><i class="fa-solid fa-chart-simple"></i> Insights</button>
           ${category === "realtime" && canCreateBoards ? '<button class="vt-btn" id="vt-add-version" type="button"><i class="fa-solid fa-code-branch"></i> Version</button>' : ""}
-          ${canManageTasks ? '<button class="vt-btn primary" id="vt-add-task" type="button"><i class="fa-solid fa-plus"></i> New Task</button>' : ""}
+          ${canBulkAssign(project.id) ? '<button class="vt-btn" id="vt-bulk-assign" type="button"><i class="fa-solid fa-user-plus"></i> Assign tasks</button>' : ""}
+          ${canManageTasks && !dailyMode ? '<button class="vt-btn primary" id="vt-add-task" type="button"><i class="fa-solid fa-plus"></i> New Task</button>' : ""}
         </div>
       </div>
-      <div class="vt-insights-wrap" id="vt-insights-panel"${readPref("insightsHidden", false) ? " hidden" : ""}>${kpiHTML(kpis, category)}</div>
+      <div class="vt-insights-wrap" id="vt-insights-panel"${readPref("insightsHidden", false) || (dailyMode && !tasks.length) ? " hidden" : ""}>${kpiHTML(kpis, category)}</div>
     </div>`;
 
   const notices = [];
@@ -5002,7 +5080,9 @@ function renderWorkspaceMain() {
 
   const filterTasks = (list, versionName) => list.filter((t) => taskTouchedOn(t, dateKey) && matchesSearch(t, versionName, query));
   let body = "";
-  if (category === "internal") {
+  if (dailyMode && !tasks.length) {
+    body = "";
+  } else if (category === "internal") {
     const groups = versions.length ? versions : [{ version_id: "__all__", name: "" }];
     const map = versions.length ? tasksByVersion : new Map([["__all__", tasks]]);
     const cards = groups
@@ -5032,7 +5112,10 @@ function renderWorkspaceMain() {
     body = parts.length ? parts.join("") : `<div class="vt-empty">No tasks match this date or search.</div>`;
   }
 
-  mainBody.innerHTML = `<div class="vt-main-scroll">${header}${notices.map((n) => `<div class="vt-notice">${n}</div>`).join("")}${body}</div>`;
+  mainBody.innerHTML = `<div class="vt-main-scroll">${header}${notices.map((n) => `<div class="vt-notice">${n}</div>`).join("")}<div id="vt-daily"></div>${body}</div>`;
+  if (dailyMode === "checklist") mountChecklist(document.getElementById("vt-daily"), { projectId: project.id });
+  if (dailyMode === "recurring") mountDailyMeetings(document.getElementById("vt-daily"), { projectId: project.id, history: true });
+  document.getElementById("vt-bulk-assign")?.addEventListener("click", () => openBulkAssign(bulkContext(project.id)));
   wireVersionBlocks(workspaceData.projectId, canManage, canManageTasks);
   document.getElementById("vt-toggle-insights")?.addEventListener("click", (e) => {
     const panel = document.getElementById("vt-insights-panel");
@@ -5556,10 +5639,6 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
             </div>
           </div>
           <div class="form-field with-icon">
-            <label class="form-label" for="pw-task-type">Work item type</label>
-            <div class="input-wrapper"><i class="fa-solid fa-shapes"></i><select class="input-control" id="pw-task-type"><option value="Task">Task</option><option value="Bug">Bug</option></select></div>
-          </div>
-          <div class="form-field with-icon">
             <label class="form-label" for="pw-task-priority">Priority</label>
             <div class="input-wrapper"><i class="fa-solid fa-flag"></i><select class="input-control" id="pw-task-priority"><option value="Low">Low</option><option value="Medium" selected>Medium</option><option value="High">High</option></select></div>
           </div>
@@ -5662,7 +5741,7 @@ function openWorkspaceTaskForm(projectId, boardId, boardName) {
     const payload = {
       task_name: title,
       task_description: document.getElementById("pw-task-description").value.trim(),
-      task_type: document.getElementById("pw-task-type").value,
+      task_type: "Task",
       task_priority: document.getElementById("pw-task-priority").value,
       task_status: "New",
       assigned_to: selectedContributors.map((person) => `${person.id}:${person.name}`).join(", "),
@@ -5848,6 +5927,7 @@ async function renderProjectsWorkspace(selectedId, mode = workspaceState.categor
         <button class="vt-btn" id="vt-export" type="button" ${pid ? "" : "disabled"}><i class="fa-regular fa-file-pdf"></i> Export PDF</button>
         <button class="vt-btn" id="vt-refresh" type="button"><i class="fa-solid fa-rotate"></i> Refresh</button>
       </div>
+      ${isInternal ? '<div id="vt-meetings"></div>' : ""}
       <div class="proj-workspace">
         <div class="pw-col pw-projects">
           <div class="pw-col-head">
@@ -5889,6 +5969,7 @@ async function renderProjectsWorkspace(selectedId, mode = workspaceState.categor
     ""
   );
 
+  if (isInternal) mountDailyMeetings(document.getElementById("vt-meetings"), { history: true });
   wireProjectRows(canManage);
   document.getElementById("pw-add-project")?.addEventListener("click", () => showProjectModal({ category }));
   document.getElementById("vt-default-cats")?.addEventListener("click", createDefaultInternalCategories);

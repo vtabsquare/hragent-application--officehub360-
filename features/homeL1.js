@@ -4,6 +4,7 @@ import { apiBase } from '../config.js';
 import { state } from '../state.js';
 import { fetchEmployeeLeaves } from './leaveApi.js';
 import { ymd, mondayOf, runningSegment } from './timeTrackerAgent.js';
+import { meetingSeconds, meetingsAge, refreshMeetings, runningMeeting } from './dailyMeetings.js';
 import './homeL1.css';
 
 const TARGET_HOURS = 8;
@@ -66,6 +67,8 @@ export const activeTimer = () => {
 
 const taskKey = (t) => lower(t.task_id) || lower(t.task_guid || t.guid) || lower(t.task_name);
 
+const isMeeting = (log) => log.entry_kind === 'meeting' || log.project_id === 'INT-MEETINGS'; // 22 plan
+
 /** Tasks worked on that day, plus open tasks due that day (and overdue ones for today). */
 export function dayTasks(day, logs, openTasks, projects, active, now = new Date()) {
     const isToday = day === ymd(now);
@@ -79,6 +82,7 @@ export function dayTasks(day, logs, openTasks, projects, active, now = new Date(
         const row = rows.get(key) || { key, name: source.task_name || source.task_id || 'Task', seconds: 0, rank, due: '' };
         row.seconds += seconds;
         row.rank = Math.min(row.rank, rank);
+        row.meeting = isMeeting(source);
         row.done = statuses.get(key) === 'completed' || lower(source.task_status) === 'completed';
         rows.set(key, row);
         return row;
@@ -121,7 +125,7 @@ export function projectBreakdown(logs, myProjects, directory, active, now = new 
         const done = tasks.filter((t) => lower(t.task_status) === 'completed').length;
         return {
             id: pid,
-            name: dir.crc6f_projectname || mine.project_name || (pid === 'none' ? 'No project' : pid),
+            name: (pid === 'INT-MEETINGS' && 'Daily Meetings') || dir.crc6f_projectname || mine.project_name || (pid === 'none' ? 'No project' : pid),
             note: dir.crc6f_projectdescription || [...(taskNames.get(pid) || [])].slice(0, 2).join(', ') || mine.project_status || '',
             status: lower(mine.project_status),
             completion: tasks.length ? Math.round((done / tasks.length) * 100) : null,
@@ -172,12 +176,13 @@ const dayLabel = (day) => {
 
 function workMarkup(day, rows, logged) {
     const progress = Math.round((logged / (TARGET_HOURS * 3600)) * 100);
-    const done = rows.filter((r) => r.done).length;
+    const taskRows = rows.filter((r) => !r.meeting); // a meeting has time, but is nothing to complete
+    const done = taskRows.filter((r) => r.done).length;
     const longest = Math.max(1, ...rows.map((r) => r.seconds));
     const stat = (icon, value, label) => `<div class="hl-stat"><i class="fa-regular ${icon}"></i><strong>${value}</strong><span>${label}</span></div>`;
     const list = rows.slice(0, TASK_ROWS).map((r) => `
         <li class="${r.done ? 'done' : ''}">
-            <i class="hl-check ${r.done ? 'fa-solid fa-square-check' : 'fa-regular fa-square'}" title="${r.done ? 'Completed' : 'Not completed'}"></i>
+            <i class="hl-check ${r.meeting ? 'fa-solid fa-people-group' : r.done ? 'fa-solid fa-square-check' : 'fa-regular fa-square'}" title="${r.meeting ? 'Meeting' : r.done ? 'Completed' : 'Not completed'}"></i>
             <span class="hl-name" title="${esc(r.name)}">${esc(r.name)}</span>
             <span class="hl-bar"><b style="width:${Math.round((r.seconds / longest) * 100)}%"></b></span>
             <span class="hl-hours">${r.seconds ? hours(r.seconds) : '—'}</span>
@@ -187,7 +192,7 @@ function workMarkup(day, rows, logged) {
         <div class="hl-summary">
             ${ring([{ share: Math.min(100, progress), color: '#6f63f5' }], hours(logged), `of ${TARGET_HOURS.toFixed(1)} h`)}
             ${stat('fa-clock', hours(logged), 'Time Logged')}
-            ${stat('fa-square-check', `${done} / ${rows.length}`, 'Tasks Completed')}
+            ${stat('fa-square-check', `${done} / ${taskRows.length}`, 'Tasks Completed')}
             ${stat('fa-chart-bar', `${progress}%`, 'Daily Progress')}
         </div>
         <div class="hl-subhead">
@@ -233,6 +238,13 @@ const rangeDates = (range, now = new Date()) => {
     return [ymd(monday), ymd(now)];
 };
 
+/** The running meeting as a log line, so the cards count it like the running task. */
+async function meetingNow() {
+    if (meetingsAge() > 30000) await refreshMeetings();
+    const running = runningMeeting();
+    return running && { work_date: ymd(), project_id: 'INT-MEETINGS', entry_kind: 'meeting', task_id: running.code, task_name: `${running.name} (running)`, seconds: meetingSeconds(running) };
+}
+
 async function loadWork() {
     const body = document.getElementById('hl-work-body');
     if (!body) return;
@@ -242,6 +254,9 @@ async function loadWork() {
         const [logs, tasks, projects] = await Promise.all([fetchLogs(day, day), fetchOpenTasks(), fetchMyProjects().catch(() => [])]);
         if (seq !== workSeq || !body.isConnected) return;
         const active = day === ymd() ? activeTimer() : null;
+        const meeting = day === ymd() ? await meetingNow() : null;
+        if (seq !== workSeq || !body.isConnected) return;
+        if (meeting) logs.push(meeting);
         const logged = logs.reduce((sum, l) => sum + Number(l.seconds || 0), 0) + runningSegment(active, new Date());
         body.innerHTML = workMarkup(day, dayTasks(day, logs, tasks, projects, active), logged);
     } catch (err) {
@@ -259,6 +274,9 @@ async function loadProjects() {
         const [logs, mine, directory] = await Promise.all([fetchLogs(start, end), fetchMyProjects().catch(() => []), fetchProjectDirectory().catch(() => [])]);
         if (seq !== projectSeq || !body.isConnected) return;
         const active = end === ymd() ? activeTimer() : null;
+        const meeting = end === ymd() ? await meetingNow() : null;
+        if (seq !== projectSeq || !body.isConnected) return;
+        if (meeting) logs.push(meeting);
         body.innerHTML = projectsMarkup(projectBreakdown(logs, mine, directory, active));
     } catch (err) {
         console.warn('[home-l1] projects card failed:', err);
