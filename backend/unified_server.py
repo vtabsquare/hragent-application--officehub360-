@@ -8280,6 +8280,8 @@ def update_project(record_id):
         ]:
             if k in data:
                 val = data.get(k)
+                if k == "crc6f_projectid" and not (str(val).strip() if val is not None else ""):
+                    continue
                 if (k == "crc6f_startdate" or k == "crc6f_enddate") and val == "":
                     val = None
                 if k == "crc6f_noofcontributors" and val is not None:

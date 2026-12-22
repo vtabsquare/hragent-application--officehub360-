@@ -1,0 +1,267 @@
+/* Scoped premium layout for Projects & Internal Works popup forms.
+   Targets only .project-form-v2, .board-form-v2, and .pw-task-modal so no other pages change.
+   Uses portal theme variables for clean light and dark mode rendering. */
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) {
+  width: min(780px, calc(100vw - 32px));
+  max-width: 780px;
+  max-height: calc(100vh - 36px);
+  border-radius: 18px;
+  border: 1px solid var(--border-color);
+  background: var(--surface-color);
+  box-shadow: 0 24px 60px -18px rgba(15, 23, 42, 0.35), 0 8px 20px -10px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+}
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-header {
+  padding: 16px 24px 14px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--surface-color);
+}
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-header h2,
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-header h3 {
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-body {
+  padding: 16px 24px;
+  gap: 12px;
+  background: var(--surface-color);
+}
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer {
+  padding: 12px 24px 14px;
+  border-top: 1px solid var(--border-color);
+  background: var(--surface-alt);
+  gap: 10px;
+}
+
+/* Remove extra outer card boxing inside the modal */
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* Sleek single-line intro header instead of tall block */
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 0 10px;
+  margin: 0 0 14px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header .form-eyebrow {
+  display: none;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header h3 {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header .form-section-copy {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin: 0;
+  text-align: right;
+}
+
+/* True crisp 2-column grid on desktop */
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-grid.two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  align-items: start;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field {
+  gap: 5px;
+  min-width: 0;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-label {
+  font-size: 0.76rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-copy {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+/* Compact, polished inputs & selects */
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-wrapper {
+  position: relative;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--surface-alt);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon .input-control {
+  padding-left: 36px;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon .input-wrapper > i {
+  font-size: 0.82rem;
+  left: 12px;
+  color: var(--text-muted);
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:hover {
+  border-color: var(--border-hover);
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:focus {
+  outline: none;
+  background: var(--surface-color);
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--primary-glass);
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) textarea.input-control {
+  height: auto;
+  min-height: 68px;
+  max-height: 112px;
+  padding: 9px 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon textarea.input-control {
+  padding-left: 36px;
+}
+
+/* Version section 3-card horizontal selector */
+.board-form-v2 .vt-section-pick {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.board-form-v2 .vt-section-pick > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--surface-alt);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.board-form-v2 .vt-section-pick > label:hover {
+  border-color: var(--border-hover);
+}
+
+.board-form-v2 .vt-section-pick > label:has(input:checked) {
+  border-color: var(--primary-color);
+  background: var(--primary-soft);
+  box-shadow: 0 0 0 2px var(--primary-glass);
+}
+
+.board-form-v2 .vt-section-pick > label > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  font-size: 0.84rem;
+  color: var(--text-primary);
+}
+
+.board-form-v2 .vt-section-pick input[type="radio"] {
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px !important;
+  flex: 0 0 auto !important;
+  margin: 0 !important;
+  accent-color: var(--primary-color);
+  cursor: pointer;
+}
+
+.board-form-v2 .vt-section-pick > label .form-section-copy {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
+/* Compact phase grid inside New Task modal */
+.pw-task-modal .pw-phase-grid {
+  gap: 10px 12px;
+}
+
+/* Dark mode polish */
+body.dark-theme .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal),
+[data-theme="dark"] .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) {
+  box-shadow: 0 28px 70px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(148, 163, 184, 0.12);
+}
+
+body.dark-theme :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control,
+[data-theme="dark"] :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control {
+  color-scheme: dark;
+  background: #141c2f;
+}
+
+body.dark-theme :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:focus,
+[data-theme="dark"] :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:focus {
+  background: #1a243b;
+}
+
+body.dark-theme .board-form-v2 .vt-section-pick > label,
+[data-theme="dark"] .board-form-v2 .vt-section-pick > label {
+  background: #141c2f;
+}
+
+body.dark-theme .board-form-v2 .vt-section-pick > label:has(input:checked),
+[data-theme="dark"] .board-form-v2 .vt-section-pick > label:has(input:checked) {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: #818cf8;
+}
+
+/* Clean mobile / narrow split-screen fallback */
+@media (max-width: 680px) {
+  .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) {
+    width: calc(100vw - 20px);
+    max-height: calc(100vh - 20px);
+    border-radius: 14px;
+  }
+
+  :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-grid.two-col,
+  .board-form-v2 .vt-section-pick {
+    grid-template-columns: 1fr;
+  }
+
+  :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header .form-section-copy {
+    text-align: left;
+  }
+}

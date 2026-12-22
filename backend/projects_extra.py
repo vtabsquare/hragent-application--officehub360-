@@ -71,10 +71,14 @@ def list_versions(project_code):
             bid = b.get("crc6f_boardid")
             meta = (stored or {}).get(bid) or {}
             board_tasks = by_board.get(bid, [])
+            vmeta = meta.get("metadata") or {}
+            start_date = (str(vmeta.get("start_date") or "").strip()[:10]) or (str(b.get("crc6f_updatedate") or "").strip()[:10]) or None
+            end_date = (str(vmeta.get("end_date") or "").strip()[:10]) or None
             out.append({
                 "version_id": bid, "guid": b.get("crc6f_hr_projectdetailsid"), "name": b.get("crc6f_boardname") or bid,
                 "description": b.get("crc6f_description") or b.get("crc6f_boarddescription") or "",
                 "section_type": meta.get("crc6f_sectiontype") or None, "sort_order": meta.get("crc6f_sortorder") or 0,
+                "start_date": start_date, "end_date": end_date,
                 "created_at": b.get("created_at"), "task_count": len(board_tasks),
                 "done_count": sum(1 for t in board_tasks if project_rules.is_done(t.get("crc6f_taskstatus"))),
             })
@@ -295,6 +299,21 @@ def my_projects_calendar():
         member_pids = {str(r.get("crc6f_projectid") or "") for r in contrib_rows if r.get("crc6f_projectid")}
 
         all_projects = _q(project_rules.PROJECTS)
+        try:
+            all_boards = _q(BOARDS)
+        except Exception:
+            all_boards = []
+        try:
+            all_vmeta = _q(VERSIONS)
+        except Exception:
+            all_vmeta = []
+        boards_by_pid = {}
+        for b in all_boards:
+            bpid = str(b.get("crc6f_projectid") or "")
+            if bpid:
+                boards_by_pid.setdefault(bpid, []).append(b)
+        vmeta_by_vid = {str(r.get("crc6f_versionid") or ""): r for r in all_vmeta if r.get("crc6f_versionid")}
+
         items = []
         for p in all_projects:
             if int(p.get("statecode") or 0) != 0:
@@ -310,6 +329,50 @@ def my_projects_calendar():
             if not is_member:
                 continue
 
+            pname = p.get("crc6f_projectname") or pid
+            category = project_rules.project_category(p)
+            client = p.get("crc6f_client") or ""
+            version_items_added = False
+
+            for b in boards_by_pid.get(pid, []):
+                bid = str(b.get("crc6f_boardid") or "")
+                if not bid:
+                    continue
+                vrow = vmeta_by_vid.get(bid) or {}
+                vmeta = vrow.get("metadata") or {}
+                v_start = _d(vmeta.get("start_date"))
+                v_end = _d(vmeta.get("end_date"))
+                if not v_start:
+                    continue
+                v_status = str(b.get("crc6f_boardstatus") or status or "Active").strip()
+                if v_status.lower() in ("cancelled", "canceled", "deleted"):
+                    continue
+                v_active = v_status.lower() == "active"
+                v_ongoing = v_active and v_end is None
+                v_eff_end = v_end or (end if v_active else v_start)
+                if v_eff_end < start or v_start > end:
+                    continue
+                v_name = str(b.get("crc6f_boardname") or bid).strip()
+                version_items_added = True
+                items.append({
+                    "item_key": f"{pid}:{bid}",
+                    "project_id": pid,
+                    "version_id": bid,
+                    "version_name": v_name,
+                    "name": f"{pname} · {v_name}",
+                    "project_name": pname,
+                    "category": category,
+                    "status": v_status,
+                    "client": client,
+                    "manager": mgr,
+                    "start_date": v_start.isoformat(),
+                    "end_date": v_end.isoformat() if v_end else None,
+                    "is_ongoing": v_ongoing,
+                })
+
+            if version_items_added:
+                continue
+
             p_start = _d(p.get("crc6f_startdate"))
             p_end = _d(p.get("crc6f_enddate"))
             if not p_start:
@@ -321,18 +384,20 @@ def my_projects_calendar():
                 continue
 
             items.append({
+                "item_key": pid,
                 "project_id": pid,
-                "name": p.get("crc6f_projectname") or pid,
-                "category": project_rules.project_category(p),
+                "name": pname,
+                "project_name": pname,
+                "category": category,
                 "status": status,
-                "client": p.get("crc6f_client") or "",
+                "client": client,
                 "manager": mgr,
                 "start_date": p_start.isoformat(),
                 "end_date": p_end.isoformat() if p_end else None,
                 "is_ongoing": is_ongoing,
             })
 
-        items.sort(key=lambda x: (x["start_date"], x["project_id"]))
+        items.sort(key=lambda x: (x["start_date"], x["project_id"], x.get("version_id") or ""))
         return jsonify({
             "success": True,
             "employee_id": employee,

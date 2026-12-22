@@ -210,20 +210,20 @@ function updateTimelineSummaryAndLegend(grid, projects, colorById, monthStartIso
     shown
       .map((p) => {
         const r = projectRangeForGrid(p, monthEndIso);
-        const color = colorById.get(p.project_id) || TASK_BAR_PALETTE[0];
-        const label = p.name ? `${p.project_id}: ${p.name}` : p.project_id;
+        const color = colorById.get(p.item_key || p.project_id) || TASK_BAR_PALETTE[0];
+        const label = p.version_name
+          ? `${p.project_name || p.project_id} · ${p.version_name}`
+          : (p.name ? `${p.project_id}: ${p.name}` : p.project_id);
         const suffix = r?.isOngoing
-          ? `Ongoing since ${shortDateLabel(r.start)}`
-          : r?.isDone
-            ? `Ended ${shortDateLabel(r.end)}`
-            : `Ends ${shortDateLabel(r.end)}`;
+          ? `Started ${shortDateLabel(r.start)} · Ongoing`
+          : `${shortDateLabel(r.start)} → ${shortDateLabel(r.end)}`;
         return `<span class="att-task-legend-item" title="${esc(`${label} (${suffix})`)}">
           <span class="att-task-swatch" style="background:${color}"></span>
           <span class="att-task-legend-text">${esc(label)}</span>
           <span class="att-task-legend-date">(${esc(suffix)})</span>
         </span>`;
       })
-      .join('') + (rest > 0 ? `<span class="att-legend-empty">+${rest} more project${rest === 1 ? '' : 's'}</span>` : '');
+      .join('') + (rest > 0 ? `<span class="att-legend-empty">+${rest} more item${rest === 1 ? '' : 's'}</span>` : '');
 }
 
 function renderWeekBars(grid, projects, colorById, attendance, holidaysByIso, monthEndIso) {
@@ -272,7 +272,7 @@ function renderWeekBars(grid, projects, colorById, attendance, holidaysByIso, mo
         const startCol = startIdx + 1;
         const endCol = endIdx + 1;
         segments.push({
-          projectId: proj.project_id,
+          projectId: proj.item_key || proj.project_id,
           project: proj,
           kind: r.kind,
           isDone: r.isDone,
@@ -284,7 +284,7 @@ function renderWeekBars(grid, projects, colorById, attendance, holidaysByIso, mo
           startCol,
           endCol,
           span: endCol - startCol + 1,
-          color: colorById.get(proj.project_id) || TASK_BAR_PALETTE[0],
+          color: colorById.get(proj.item_key || proj.project_id) || TASK_BAR_PALETTE[0],
           anchorIso: weekDates[startIdx],
           anchorDay: Number(cells[startIdx]?.dataset?.day || 0),
         });
@@ -305,16 +305,16 @@ function renderWeekBars(grid, projects, colorById, attendance, holidaysByIso, mo
       const dateRange = seg.fullEnd
         ? `${shortDateLabel(seg.fullStart)} → ${shortDateLabel(seg.fullEnd)}`
         : `Started ${shortDateLabel(seg.fullStart)} · Ongoing`;
-      const title = `${seg.projectId} · ${seg.project.name} (${seg.project.status} · ${dateRange})`;
+      const title = `${seg.project.project_id} · ${seg.project.name} (${seg.project.status} · ${dateRange})`;
       const endBadge = seg.isDone && !seg.continuesRight
         ? '<i class="fa-solid fa-circle-check att-bar-end-icon" aria-hidden="true"></i>'
         : '';
-      const suffix = seg.fullEnd ? ` (Ends ${shortDateLabel(seg.fullEnd)})` : ' (Ongoing)';
+      const suffix = seg.fullEnd ? ` (${shortDateLabel(seg.fullStart)}–${shortDateLabel(seg.fullEnd)})` : ' (Ongoing)';
       const labelText = seg.span >= 3
         ? `${seg.project.name}${suffix}`
         : seg.span === 2
           ? `${seg.project.name}`
-          : `${seg.projectId}`;
+          : `${seg.project.version_name || seg.project.project_id}`;
 
       btn.className = `att-task-bar is-${seg.kind}${seg.continuesLeft ? ' cont-left' : ''}${seg.continuesRight ? ' cont-right' : ''}`;
       btn.style.gridColumn = `${seg.startCol} / span ${seg.span}`;
@@ -403,13 +403,14 @@ function panelProjectList(projects, colorById) {
       <h5><i class="fa-solid fa-diagram-project" style="color:var(--cal-bar)"></i>Projects <small>${projects.length}</small></h5>
       <ul>${projects
         .map((p) => {
-          const color = colorById?.get(p.project_id) || TASK_BAR_PALETTE[0];
+          const color = colorById?.get(p.item_key || p.project_id) || TASK_BAR_PALETTE[0];
           const route = p.category === 'internal' ? '#/time-internal-works' : '#/time-projects';
           const href = `${route}?id=${encodeURIComponent(p.project_id)}`;
           const dates = p.end_date
             ? `${shortDateLabel(p.start_date)} → ${shortDateLabel(p.end_date)}`
             : `Started ${shortDateLabel(p.start_date)} · Ongoing`;
-          return `<li><a href="${href}" title="${esc(p.name || p.project_id)}"><span class="cal-panel-task"><span class="att-task-swatch" style="background:${color};display:inline-block;margin-right:6px;vertical-align:middle"></span>${esc(p.name || p.project_id)}</span><span class="cal-panel-meta">${esc(p.project_id)} · ${esc(dates)}${p.status ? ` · ${esc(p.status)}` : ''}</span></a></li>`;
+          const metaId = p.version_id ? `${p.project_id} · ${p.version_id}` : p.project_id;
+          return `<li><a href="${href}" title="${esc(p.name || p.project_id)}"><span class="cal-panel-task"><span class="att-task-swatch" style="background:${color};display:inline-block;margin-right:6px;vertical-align:middle"></span>${esc(p.name || p.project_id)}</span><span class="cal-panel-meta">${esc(metaId)} · ${esc(dates)}${p.status ? ` · ${esc(p.status)}` : ''}</span></a></li>`;
         })
         .join('')}</ul>
     </section>`;
@@ -518,8 +519,9 @@ export async function decorateAttendanceCalendar({ grid, employeeId, year, month
 
   let colorIdx = 0;
   projects.forEach((p) => {
-    if (!colorById.has(p.project_id)) {
-      colorById.set(p.project_id, TASK_BAR_PALETTE[colorIdx % TASK_BAR_PALETTE.length]);
+    const key = p.item_key || p.project_id;
+    if (!colorById.has(key)) {
+      colorById.set(key, TASK_BAR_PALETTE[colorIdx % TASK_BAR_PALETTE.length]);
       colorIdx++;
     }
   });

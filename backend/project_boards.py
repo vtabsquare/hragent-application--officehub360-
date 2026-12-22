@@ -372,6 +372,71 @@ def board_exists(project_code, board_name):
     except:
         return False
 
+VERSIONS_TABLE = "crc6f_hr_projectversions"
+
+
+def _clean_iso_date(value):
+    s = str(value or "").strip()[:10]
+    if not s:
+        return None
+    return s if re.match(r"^\d{4}-\d{2}-\d{2}$", s) else None
+
+
+def _get_version_meta_map(project_code):
+    try:
+        from supabase_helper import get_supabase
+        sb = get_supabase()
+        resp = (
+            sb.table(VERSIONS_TABLE)
+              .select("crc6f_hr_projectversionid,crc6f_versionid,metadata")
+              .eq("crc6f_projectid", project_code)
+              .execute()
+        )
+        out = {}
+        for r in resp.data or []:
+            vid = r.get("crc6f_versionid")
+            if vid:
+                out[vid] = r
+        return out
+    except Exception:
+        return {}
+
+
+def _save_version_dates(project_code, version_id, version_name, start_date, end_date):
+    """Persist version start_date / end_date inside crc6f_hr_projectversions.metadata (JSONB)."""
+    if not project_code or not version_id:
+        return
+    try:
+        from supabase_helper import get_supabase
+        sb = get_supabase()
+        existing = (
+            sb.table(VERSIONS_TABLE)
+              .select("crc6f_hr_projectversionid,metadata")
+              .eq("crc6f_versionid", version_id)
+              .limit(1)
+              .execute()
+        ).data or []
+        row = existing[0] if existing else None
+        meta = dict(row.get("metadata") or {}) if row else {}
+        meta["start_date"] = start_date
+        meta["end_date"] = end_date
+        if row:
+            sb.table(VERSIONS_TABLE).update({"metadata": meta}).eq(
+                "crc6f_hr_projectversionid", row["crc6f_hr_projectversionid"]
+            ).execute()
+        else:
+            sb.table(VERSIONS_TABLE).insert({
+                "crc6f_versionid": version_id,
+                "crc6f_projectid": project_code,
+                "crc6f_versionname": version_name or version_id,
+                "crc6f_sectiontype": "next",
+                "crc6f_sortorder": 0,
+                "metadata": meta,
+            }).execute()
+    except Exception:
+        current_app.logger.exception("[project_boards] failed to save version dates")
+
+
 # ============================================================
 # 1️⃣ GET ALL BOARDS FOR A PROJECT
 # ============================================================
@@ -433,10 +498,15 @@ def get_boards(project_code):
                             member_counts[board_id] = set()
                         member_counts[board_id].add(assigned_to.strip())
         
+        version_meta_map = _get_version_meta_map(project_code)
+
         # Build boards list with calculated counts
         for r in board_list:
             board_id = r.get(F_BOARD_ID)
             board_guid = r.get(F_GUID)
+            vmeta = (version_meta_map.get(board_id) or {}).get("metadata") or {}
+            start_date = _clean_iso_date(vmeta.get("start_date")) or _clean_iso_date(r.get(F_UPDATE_DATE))
+            end_date = _clean_iso_date(vmeta.get("end_date"))
             
             # Get task count
             no_of_tasks = 0
@@ -457,6 +527,8 @@ def get_boards(project_code):
                 "board_description": r.get(F_DESC),
                 "status": r.get(F_STATUS) or "Active",
                 "update_date": r.get(F_UPDATE_DATE),
+                "start_date": start_date,
+                "end_date": end_date,
                 "no_of_tasks": no_of_tasks,
                 "no_of_members": no_of_members,
                 "project_id": r.get(F_PROJECT_ID),
@@ -492,6 +564,11 @@ def add_board(project_code):
             "Content-Type": "application/json"
         }
 
+        start_date = _clean_iso_date(body.get("start_date") or body.get("update_date"))
+        end_date = _clean_iso_date(body.get("end_date"))
+        if start_date and end_date and end_date < start_date:
+            return jsonify({"success": False, "error": "End date cannot be before start date."}), 400
+
         board_id = generate_board_id()
 
         payload = {
@@ -499,7 +576,7 @@ def add_board(project_code):
             F_BOARD_NAME: name,
             F_DESC: body.get("board_description"),
             F_STATUS: body.get("status") or "Active",
-            F_UPDATE_DATE: body.get("update_date"),
+            F_UPDATE_DATE: start_date or body.get("update_date"),
             F_NO_TASKS: str(body.get("no_of_tasks", 0)),
             F_NO_MEMBERS: str(body.get("no_of_members", 0)),
             F_PROJECT_ID: project_code,
@@ -507,7 +584,7 @@ def add_board(project_code):
 
         payload = {k: v for k, v in payload.items() if v not in ("", None)}
         # Plan 20 (4.4): True when a date was given; set to False only if the column had to be dropped below.
-        update_date_saved = bool(body.get("update_date"))
+        update_date_saved = bool(start_date or body.get("update_date"))
 
         url = f"{DATAVERSE_BASE}{DATAVERSE_API}/{ENTITY_SET_BOARDS}"
         res = get_dataverse_session().post(url, headers=hdr, json=payload, timeout=15)
@@ -524,7 +601,16 @@ def add_board(project_code):
             res = get_dataverse_session().post(url, headers=hdr, json=payload, timeout=15)
 
         if res.status_code in (200, 201, 204):
-            return jsonify({"success": True, "message": "Board added", "board_id": board_id, "update_date_saved": update_date_saved}), 201
+            if start_date or end_date:
+                _save_version_dates(project_code, board_id, name, start_date, end_date)
+            return jsonify({
+                "success": True,
+                "message": "Board added",
+                "board_id": board_id,
+                "update_date_saved": update_date_saved,
+                "start_date": start_date,
+                "end_date": end_date,
+            }), 201
         else:
             return jsonify({"success": False, "error": _readable_error(res)}), 400
 
@@ -547,6 +633,12 @@ def update_board(guid):
             "Content-Type": "application/json"
         }
 
+        has_date_fields = ("start_date" in body) or ("end_date" in body) or ("update_date" in body)
+        start_date = _clean_iso_date(body.get("start_date") if "start_date" in body else body.get("update_date"))
+        end_date = _clean_iso_date(body.get("end_date"))
+        if start_date and end_date and end_date < start_date:
+            return jsonify({"success": False, "error": "End date cannot be before start date."}), 400
+
         data = {}
         if "board_name" in body:
             data[F_BOARD_NAME] = body["board_name"]
@@ -554,8 +646,8 @@ def update_board(guid):
             data[F_DESC] = body["board_description"]
         if "status" in body:
             data[F_STATUS] = body["status"]
-        if "update_date" in body:
-            data[F_UPDATE_DATE] = body["update_date"]
+        if "update_date" in body or "start_date" in body:
+            data[F_UPDATE_DATE] = start_date if "start_date" in body else body.get("update_date")
         if "no_of_tasks" in body:
             data[F_NO_TASKS] = str(body["no_of_tasks"])
         if "no_of_members" in body:
@@ -577,6 +669,21 @@ def update_board(guid):
             res = get_dataverse_session().patch(url, headers=hdr, json=data, timeout=15)
 
         if res.status_code in (200, 204):
+            if has_date_fields:
+                try:
+                    sel = f"$select={F_BOARD_ID},{F_PROJECT_ID},{F_BOARD_NAME}"
+                    g = get_dataverse_session().get(f"{url}?{sel}", headers=hdr, timeout=15)
+                    if g.ok:
+                        row = g.json() or {}
+                        _save_version_dates(
+                            row.get(F_PROJECT_ID),
+                            row.get(F_BOARD_ID),
+                            body.get("board_name") or row.get(F_BOARD_NAME),
+                            start_date,
+                            end_date,
+                        )
+                except Exception:
+                    current_app.logger.exception("[project_boards] failed to fetch board for date save")
             return jsonify({"success": True, "message": "Board updated", "update_date_saved": update_date_saved}), 200
         else:
             return jsonify({"success": False, "error": _readable_error(res, "The version could not be updated.")}), 400

@@ -24,6 +24,7 @@ import {
   writePref,
 } from "../features/projectsVtab.js";
 import "../features/projectsVtab.css";
+import "../features/projectModals.css";
 import { fetchWithTimeout, readJson } from "../utils/fetchWithTimeout.js";
 import { openBulkAdd, openBulkAssign } from "../features/bulkAssign.js";
 import { mountDailyMeetings } from "../features/dailyMeetings.js";
@@ -1261,7 +1262,8 @@ export function showProjectModal(p) {
   renderModal(
     isEdit ? "Edit Project" : "Add Project",
     projectFormHTML(p || {}),
-    "pj-save"
+    "pj-save",
+    "large"
   );
 
   const modeSelect = document.getElementById("pj-mode");
@@ -1396,8 +1398,9 @@ export function showProjectModal(p) {
 }
 
 async function handleSaveProject(p) {
+  const projectIdVal = (document.getElementById("pj-id")?.value || "").trim();
   const payload = {
-    crc6f_projectid: (document.getElementById("pj-id")?.value || "").trim(),
+    ...(projectIdVal ? { crc6f_projectid: projectIdVal } : {}),
     crc6f_projectname: (document.getElementById("pj-name")?.value || "").trim(),
     crc6f_client: (document.getElementById("pj-client")?.value || "").trim(),
     crc6f_manager: (document.getElementById("pj-manager")?.value || "").trim(),
@@ -1595,7 +1598,7 @@ const renderProjectDetails = (id, tab) => {
       .kan-list{ min-width:260px; padding:12px; border-radius:12px; box-shadow:0 1px 3px rgba(0,0,0,.06); border:1px solid #e2e8f0; }
       .kan-head{ display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; color:#0f172a; font-weight:700; }
       .kan-head .badge{ background:#e5edff; color:#1d4ed8; }
-      .kan-card{ background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:10px 12px; margin-bottom:10px; box-shadow:0 2px 4px rgba(0,0,0,.08); transition:transform 120ms ease, box-shadow 120ms ease; }
+      .kan-card{ background:var(--surface-color); border:1px solid var(--border-color); border-radius:12px; padding:10px 12px; margin-bottom:10px; box-shadow:0 2px 4px rgba(0,0,0,.08); transition:transform 120ms ease, box-shadow 120ms ease; }
       .kan-card:hover{ transform:translateY(-2px); box-shadow:0 4px 10px rgba(0,0,0,.08); }
       .badge{ padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; display:inline-block; }
       .badge.low{ background:#e8f0fe; color:#1a73e8; }
@@ -1608,7 +1611,7 @@ const renderProjectDetails = (id, tab) => {
       .card-meta{ display:flex; justify-content:space-between; gap:8px; font-size:12px; color:#475467; margin-top:6px; }
       .card-meta .label{ color:#6b7280; font-weight:600; }
       .avatar{ width:28px; height:28px; border-radius:50%; background:var(--primary-color); color:#fff; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; }
-      .due-pill{ padding:4px 8px; border-radius:999px; background:#f3f4f6; font-size:11px; }
+      .due-pill{ padding:4px 8px; border-radius:999px; background:var(--surface-alt); color:var(--text-secondary); font-size:11px; }
       .due-pill.overdue{ background:#fdecea; color:#d93025; }
     </style>`;
 
@@ -3724,9 +3727,9 @@ function taskCardHtml(t, index, projectId) {
   const dueTimeString = t.due_time ? t.due_time : null;
 
   return `
-    <div class="kan-card modern" draggable="true" data-id="${t.guid}" style="background:#ffffff !important; border-radius:8px; margin-bottom:8px; box-shadow:0 1px 3px rgba(0,0,0,0.1); border:1px solid rgba(0,0,0,0.1); position:relative;">
+    <div class="kan-card modern" draggable="true" data-id="${t.guid}" style="background:var(--surface-color) !important; border-radius:8px; margin-bottom:8px; box-shadow:0 1px 3px rgba(0,0,0,0.1); border:1px solid var(--border-color); position:relative;">
       <div class="card-top" style="padding:12px; display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-        <span class="card-title" style="color:#1f2937 !important; font-size:14px; line-height:1.4;"><strong>${workItemIcon}${taskNumber ? taskNumber + ". " : ""}${taskTitle}</strong></span>
+        <span class="card-title" style="color:var(--text-primary) !important; font-size:14px; line-height:1.4;"><strong>${workItemIcon}${taskNumber ? taskNumber + ". " : ""}${taskTitle}</strong></span>
         ${
           canManage
             ? `<button class="task-del-btn" title="Delete task" onclick="handleCardDelete(event, '${t.guid}', '${projectId}')" style="background:transparent; border:none; color:#9ca3af; cursor:pointer; padding:2px;">
@@ -4641,11 +4644,11 @@ const PW_STYLES = `
     background:var(--pw-surface); border:1px solid var(--pw-line); border-radius:20px;
     box-shadow:var(--pw-pop); display:flex; flex-direction:column; overflow:hidden; min-height:0;
   }
-  .pw-col-head{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding:17px 18px; border-bottom:1px solid var(--pw-line); background:linear-gradient(180deg,#fff,#fbfcff); }
+  .pw-col-head{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding:17px 18px; border-bottom:1px solid var(--pw-line); background:var(--pw-surface); }
   .pw-col-head h3{ margin:0; font-size:14px; letter-spacing:.02em; font-weight:750; color:var(--pw-ink); display:flex; align-items:center; gap:8px; }
   .pw-col-head .pw-sub{ font-size:12px; font-weight:500; color:var(--pw-sub); }
   .pw-icon-btn{
-    width:34px; height:34px; border-radius:11px; border:1px solid var(--pw-line); background:#fff;
+    width:34px; height:34px; border-radius:11px; border:1px solid var(--pw-line); background:var(--pw-surface);
     color:var(--pw-accent); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:.18s ease;
   }
   .pw-icon-btn:hover{ background:var(--pw-tint); border-color:#c7d2fe; transform:translateY(-1px); }
@@ -4656,18 +4659,18 @@ const PW_STYLES = `
   }
   .pw-link-btn:hover{ opacity:.85; }
   .pw-project-list, .pw-dates-list, .pw-main-body{ overflow-y:auto; padding:10px; flex:1; }
-  .pw-project-filters{display:flex;gap:6px;padding:10px 10px 2px;background:#fff}
+  .pw-project-filters{display:flex;gap:6px;padding:10px 10px 2px;background:var(--pw-surface)}
   .pw-filter-btn{flex:1;display:flex;justify-content:center;align-items:center;gap:7px;border:1px solid transparent;background:transparent;color:var(--pw-sub);border-radius:11px;padding:8px 7px;font:inherit;font-size:11px;font-weight:750;cursor:pointer;transition:.18s ease}
   .pw-filter-btn:hover{background:var(--pw-soft);color:var(--pw-ink)}
   .pw-filter-btn.active{background:var(--pw-tint);color:var(--pw-accent-strong);border-color:#dfe4ff}
-  .pw-filter-count{min-width:19px;height:19px;display:inline-grid;place-items:center;border-radius:7px;background:#e8ecf5;color:#596780;font-size:10px}
-  .pw-filter-btn.active .pw-filter-count{background:#dfe4ff;color:var(--pw-accent-strong)}
+  .pw-filter-count{min-width:19px;height:19px;display:inline-grid;place-items:center;border-radius:7px;background:var(--pw-soft);color:var(--pw-sub);font-size:10px}
+  .pw-filter-btn.active .pw-filter-count{background:var(--pw-tint);color:var(--pw-accent-strong)}
   .pw-project-row{
     display:flex; align-items:center; justify-content:space-between; gap:8px;
     padding:11px 10px; border-radius:13px; cursor:pointer; margin-bottom:5px; border:1px solid transparent; transition:.18s ease;
   }
   .pw-project-row:hover{ background:var(--pw-soft); }
-  .pw-project-row.selected{ background:linear-gradient(100deg,#eef2ff,#f7f8ff); border-color:#dce2ff; box-shadow:inset 3px 0 0 var(--pw-accent); }
+  .pw-project-row.selected{ background:var(--pw-tint); border-color:var(--pw-line); box-shadow:inset 3px 0 0 var(--pw-accent); }
   .pw-project-row-main{ display:flex; align-items:center; gap:10px; min-width:0; }
   .pw-project-row-text{ min-width:0; }
   .pw-project-name{ font-size:13px; font-weight:700; color:var(--pw-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:170px; }
@@ -4685,9 +4688,9 @@ const PW_STYLES = `
   .pw-date-row:hover{ background:var(--pw-soft); }
   .pw-date-row.selected{ background:var(--pw-tint); border-color:#dce2ff; color:var(--pw-accent-strong); box-shadow:inset 3px 0 0 var(--pw-accent); }
   .pw-today-tag{ font-size:9px; font-weight:800; color:#fff; background:linear-gradient(135deg,#6366f1,#4338ca); padding:3px 7px; border-radius:999px; margin-left:5px; letter-spacing:.03em; }
-  .pw-date-badge{font-size:10px;font-weight:750;color:#52617b;background:#f1f4f9;border:1px solid #e5eaf2;border-radius:999px;padding:4px 8px;white-space:nowrap}
+  .pw-date-badge{font-size:10px;font-weight:750;color:var(--pw-sub);background:var(--pw-soft);border:1px solid var(--pw-line);border-radius:999px;padding:4px 8px;white-space:nowrap}
   .pw-date-badge.has-new{color:#087f72;background:#e9fbf6;border-color:#c7f1e7}
-  .pw-version-block{ border:1px solid var(--pw-line); border-radius:17px; padding:14px 15px; margin-bottom:15px; background:#fff; box-shadow:0 8px 24px -24px rgba(15,23,42,.35); }
+  .pw-version-block{ border:1px solid var(--pw-line); border-radius:17px; padding:14px 15px; margin-bottom:15px; background:var(--pw-surface); box-shadow:0 8px 24px -24px rgba(15,23,42,.35); }
   .pw-version-head{ display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
   .pw-version-title{ font-size:14px; font-weight:750; color:var(--pw-ink); display:flex; align-items:center; gap:8px; }
   .pw-version-dot{ width:8px; height:8px; border-radius:50%; background:#94a3b8; }
@@ -5423,7 +5426,7 @@ function showWorkspaceTaskEdit(task) {
         <p class="pw-modal-intro" style="margin-top:12px">Assigned to: ${escapeHtml(ownerNames(task.assigned_to)) || "nobody"}. Change people from the task's project page.</p>
       </div>
     </div>`;
-  renderModal(`Edit ${escapeHtml(task.task_id || "task")}`, formHtml, "vt-edit-save", "normal", "Save");
+  renderModal(`Edit ${escapeHtml(task.task_id || "task")}`, formHtml, "vt-edit-save", "large", "Save");
   const form = document.getElementById("modal-form");
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -5477,7 +5480,7 @@ function showVersionModal(projectId, versionOrGuid = null) {
       <div class="form-section">
         <div class="form-section-header">
           <div><p class="form-eyebrow">Version</p><h3>${isEdit ? "Edit version" : "New version"}</h3></div>
-          <p class="form-section-copy">Group tasks under a release version and date.</p>
+          <p class="form-section-copy">Group tasks under a release version with start and end dates.</p>
         </div>
         <div class="form-grid two-col">
           <div class="form-field with-icon" style="grid-column:1 / -1;">
@@ -5487,12 +5490,18 @@ function showVersionModal(projectId, versionOrGuid = null) {
             </div>
           </div>
           <div class="form-field with-icon">
-            <label class="form-label" for="vr-date">Date</label>
+            <label class="form-label" for="vr-start-date">Start date</label>
             <div class="input-wrapper"><i class="fa-regular fa-calendar"></i>
-              <input class="input-control" type="date" id="vr-date" value="${version?.update_date || todayIso}" />
+              <input class="input-control" type="date" id="vr-start-date" value="${version?.start_date || version?.update_date || todayIso}" />
             </div>
           </div>
           <div class="form-field with-icon">
+            <label class="form-label" for="vr-end-date">End date</label>
+            <div class="input-wrapper"><i class="fa-regular fa-calendar-check"></i>
+              <input class="input-control" type="date" id="vr-end-date" value="${version?.end_date || ""}" />
+            </div>
+          </div>
+          <div class="form-field with-icon" style="grid-column:1 / -1;">
             <label class="form-label" for="vr-status">Status</label>
             <div class="input-wrapper"><i class="fa-solid fa-signal"></i>
               <select class="input-control" id="vr-status">
@@ -5510,7 +5519,7 @@ function showVersionModal(projectId, versionOrGuid = null) {
     </div>`;
 
   // plan 20 (4.7): a click next to the form must not throw the typed values away
-  renderModal(isEdit ? "Edit Version" : "New Version", formHtml, "vr-save", "normal", "Save", null, { closeOnOutside: false });
+  renderModal(isEdit ? "Edit Version" : "New Version", formHtml, "vr-save", "large", "Save", null, { closeOnOutside: false });
 
   const form = document.getElementById("modal-form");
   form?.querySelector(".modal-body")?.insertAdjacentHTML("afterbegin", `<div id="vr-error" class="vt-form-error" role="alert" hidden></div>`);
@@ -5529,11 +5538,20 @@ function showVersionModal(projectId, versionOrGuid = null) {
     if (saving) return; // plan 20 (4.4): a double-click must not create two versions
     const errorBox = document.getElementById("vr-error");
     if (errorBox) errorBox.hidden = true;
+    const startDate = document.getElementById("vr-start-date")?.value || "";
+    const endDate = document.getElementById("vr-end-date")?.value || "";
+    if (startDate && endDate && endDate < startDate) {
+      showError("End date cannot be before start date.");
+      document.getElementById("vr-end-date")?.focus();
+      return;
+    }
     const payload = {
       board_name: document.getElementById("vr-name").value.trim(),
       board_description: document.getElementById("vr-desc").value.trim(),
       status: document.getElementById("vr-status").value,
-      update_date: document.getElementById("vr-date").value || null,
+      update_date: startDate || null,
+      start_date: startDate || null,
+      end_date: endDate || null,
     };
     if (!payload.board_name) {
       showError("Please enter a version name.");

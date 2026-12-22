@@ -342,14 +342,14 @@ const buildTimesheetMonitorCard = (tsData) => {
         <table class="table leave-table" style="min-width: 900px; border-collapse: separate; border-spacing: 0;">
           <thead>
             <tr>
-              <th id="ts-mon-sort-emp" style="position: sticky; top: 0; background: #fff; z-index: 10; border-bottom: 1px solid #e5e7eb; text-align:left;min-width:180px;cursor:pointer;user-select:none;" title="Click to sort by ID or Name">
+              <th id="ts-mon-sort-emp" style="position: sticky; top: 0; background: var(--surface-color); z-index: 10; border-bottom: 1px solid var(--border-color); text-align:left;min-width:180px;cursor:pointer;user-select:none;" title="Click to sort by ID or Name">
                 Employee
                 <span style="display:inline-block;margin-left:8px;font-size:12px;color:var(--text-secondary);">
                   ${tsMonitorSort.key === 'employee_name' ? 'Name' : 'ID'} 
                   ${tsMonitorSort.dir === 'asc' ? '<i class="fa-solid fa-arrow-up"></i>' : '<i class="fa-solid fa-arrow-down"></i>'}
                 </span>
               </th>
-              ${weeks.map(w => `<th style="position: sticky; top: 0; background: #fff; z-index: 10; border-bottom: 1px solid #e5e7eb; text-align:center;min-width:120px;">${formatWeekHeader(w)}</th>`).join('')}
+              ${weeks.map(w => `<th style="position: sticky; top: 0; background: var(--surface-color); z-index: 10; border-bottom: 1px solid var(--border-color); text-align:center;min-width:120px;">${formatWeekHeader(w)}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
@@ -671,7 +671,7 @@ const buildLiveWorkView = ({ activeTasks = [], idleEmployeeRows = [] } = {}) => 
     : '';
 
   const idleNoteHtml = (idleEmployeeRows || []).length
-    ? `<div style="padding:12px;font-size:12px;color:var(--text-secondary);border-top:1px solid #f3f4f6;"><span style="display:inline-block;padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:500;background:#fffbeb;color:#b45309;margin-right:8px;">${(idleEmployeeRows || []).length} Idle</span> employees checked in but no task started</div>`
+    ? `<div style="padding:12px;font-size:12px;color:var(--text-secondary);border-top:1px solid var(--border-color);"><span style="display:inline-block;padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:500;background:#fffbeb;color:#b45309;margin-right:8px;">${(idleEmployeeRows || []).length} Idle</span> employees checked in but no task started</div>`
     : '';
 
   return {
@@ -803,7 +803,8 @@ const buildDashboardLayout = (data) => {
         gap: 16px;
       }
       .admin-stat-tile {
-        background: #f9fafb;
+        background: var(--surface-alt);
+        border: 1px solid var(--border-color);
         border-radius: 12px;
         padding: 16px;
         display: flex;
@@ -827,8 +828,8 @@ const buildDashboardLayout = (data) => {
         gap: 16px;
       }
       .admin-card-v2 {
-        background: #ffffff;
-        border: 1px solid #f3f4f6;
+        background: var(--surface-color);
+        border: 1px solid var(--border-color);
         border-radius: 12px;
         padding: 16px;
         display: flex;
@@ -866,18 +867,19 @@ const buildDashboardLayout = (data) => {
         font-weight: 500;
         text-align: left;
         padding: 8px 12px;
-        border-bottom: 1px solid #f3f4f6;
+        border-bottom: 1px solid var(--border-color);
+        background: var(--surface-color);
       }
       .admin-table-v2 td {
         font-size: 12.5px;
         padding: 8px 12px;
         height: 36px;
         color: var(--text-primary);
-        border-bottom: 1px solid #f3f4f6;
+        border-bottom: 1px solid var(--border-color);
         vertical-align: middle;
       }
       .admin-table-v2 tbody tr:hover {
-        background-color: #f9fafb;
+        background-color: var(--surface-hover);
       }
       .admin-table-v2 tbody tr:last-child td {
         border-bottom: none;
@@ -887,7 +889,7 @@ const buildDashboardLayout = (data) => {
         justify-content: space-between;
         align-items: center;
         padding: 12px 0;
-        border-bottom: 1px solid #f3f4f6;
+        border-bottom: 1px solid var(--border-color);
       }
       .glance-row:last-child {
         border-bottom: none;
@@ -906,9 +908,14 @@ const buildDashboardLayout = (data) => {
         padding: 2px 8px;
         border-radius: 9999px;
         font-size: 11px;
-        background: #eff6ff;
-        color: #2563eb;
+        background: var(--primary-soft);
+        color: var(--primary-color);
         font-weight: 500;
+      }
+      body.dark-theme .auto-refresh-pill,
+      [data-theme="dark"] .auto-refresh-pill {
+        background: rgba(59, 130, 246, 0.18);
+        color: #93c5fd;
       }
     </style>
     
@@ -941,10 +948,10 @@ const buildDashboardLayout = (data) => {
           <table class="admin-table-v2" style="border-collapse: separate; border-spacing: 0;">
             <thead>
               <tr>
-                <th style="position: sticky; top: 0; background: #fff; z-index: 10; border-bottom: 1px solid #e5e7eb;">Employee</th>
-                <th style="position: sticky; top: 0; background: #fff; z-index: 10; border-bottom: 1px solid #e5e7eb;">Project</th>
-                <th style="position: sticky; top: 0; background: #fff; z-index: 10; border-bottom: 1px solid #e5e7eb;">Task/Status</th>
-                <th style="position: sticky; top: 0; background: #fff; z-index: 10; border-bottom: 1px solid #e5e7eb;">Running</th>
+                <th style="position: sticky; top: 0; background: var(--surface-color); z-index: 10; border-bottom: 1px solid var(--border-color);">Employee</th>
+                <th style="position: sticky; top: 0; background: var(--surface-color); z-index: 10; border-bottom: 1px solid var(--border-color);">Project</th>
+                <th style="position: sticky; top: 0; background: var(--surface-color); z-index: 10; border-bottom: 1px solid var(--border-color);">Task/Status</th>
+                <th style="position: sticky; top: 0; background: var(--surface-color); z-index: 10; border-bottom: 1px solid var(--border-color);">Running</th>
               </tr>
             </thead>
             <tbody id="admin-live-work-body">
@@ -1497,18 +1504,18 @@ const buildBackupScheduleCard = (cfg = {}) => {
       </div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:20px;">
-        <div style="background:#f8fafc;border-radius:10px;padding:14px;">
-          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;font-weight:500;margin-bottom:6px;">Status</div>
+        <div style="background:var(--surface-alt);border-radius:10px;padding:14px;">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-secondary);font-weight:500;margin-bottom:6px;">Status</div>
           <div style="font-size:13px;font-weight:600;color:${enabled ? '#16a34a' : '#dc2626'}">
             ${enabled ? '🟢 Active' : '🔴 Disabled'}
           </div>
         </div>
-        <div style="background:#f8fafc;border-radius:10px;padding:14px;" id="backup-last-run-tile">
-          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;font-weight:500;margin-bottom:6px;">Last Backup</div>
+        <div style="background:var(--surface-alt);border-radius:10px;padding:14px;" id="backup-last-run-tile">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-secondary);font-weight:500;margin-bottom:6px;">Last Backup</div>
           <div style="font-size:13px;font-weight:600;color:var(--text-primary);" id="backup-last-run-label">${lastLabel}</div>
         </div>
-        <div style="background:#f8fafc;border-radius:10px;padding:14px;">
-          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;font-weight:500;margin-bottom:6px;">Next Backup</div>
+        <div style="background:var(--surface-alt);border-radius:10px;padding:14px;">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-secondary);font-weight:500;margin-bottom:6px;">Next Backup</div>
           <div style="font-size:13px;font-weight:600;color:#2563eb;" id="backup-next-run-label">${nextLabel}</div>
         </div>
       </div>
@@ -1517,8 +1524,8 @@ const buildBackupScheduleCard = (cfg = {}) => {
         <div style="flex:1;min-width:180px;">
           <label style="display:block;font-size:12px;font-weight:500;color:var(--text-secondary);margin-bottom:6px;">Backup Frequency</label>
           <select id="backup-frequency-select" style="
-            width:100%;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;
-            font-size:13px;background:#fff;color:var(--text-primary);cursor:pointer;
+            width:100%;padding:9px 12px;border:1px solid var(--border-color);border-radius:8px;
+            font-size:13px;background:var(--surface-color);color:var(--text-primary);cursor:pointer;
             outline:none;appearance:none;
           ">
             ${opt('daily',       'Daily')}
@@ -1531,8 +1538,8 @@ const buildBackupScheduleCard = (cfg = {}) => {
         <div id="backup-dom-wrap" style="min-width:160px;${['monthly','quarterly'].includes(freq) ? '' : 'display:none;'}">
           <label style="display:block;font-size:12px;font-weight:500;color:var(--text-secondary);margin-bottom:6px;">Day of Month</label>
           <select id="backup-dom-select" style="
-            width:100%;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;
-            font-size:13px;background:#fff;color:var(--text-primary);cursor:pointer;
+            width:100%;padding:9px 12px;border:1px solid var(--border-color);border-radius:8px;
+            font-size:13px;background:var(--surface-color);color:var(--text-primary);cursor:pointer;
             outline:none;appearance:none;
           ">
             ${Array.from({length:28}, (_, i) => i+1).map(d =>
@@ -1551,26 +1558,26 @@ const buildBackupScheduleCard = (cfg = {}) => {
         </button>
       </div>
 
-      <div style="margin-top:14px;padding:10px 14px;background:#eff6ff;border-radius:8px;font-size:12px;color:#1e40af;margin-bottom:20px;">
+      <div style="margin-top:14px;padding:10px 14px;background:var(--primary-glass);border-radius:8px;font-size:12px;color:var(--text-primary);margin-bottom:20px;">
         <i class="fa-solid fa-shield-halved" style="margin-right:6px;"></i>
         Backups include the last 3 months of transactional data and are saved directly to your machine.
         Master records (employees, projects, assets, role settings) are <strong>never deleted</strong>.
       </div>
       
-      <div style="border-top:1px solid #e2e8f0;padding-top:20px;">
+      <div style="border-top:1px solid var(--border-color);padding-top:20px;">
         <h4 style="font-size:14px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">Backup Execution Logs</h4>
-        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;max-height:300px;overflow-y:auto;overflow-x:auto;">
+        <div style="background:var(--surface-color);border:1px solid var(--border-color);border-radius:8px;max-height:300px;overflow-y:auto;overflow-x:auto;">
           <table style="width:100%;border-collapse:separate;border-spacing:0;font-size:12px;">
             <thead>
-              <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0;text-align:left;color:#64748b;">
-                <th style="position:sticky;top:0;background:#f8fafc;z-index:10;border-bottom:1px solid #e2e8f0;padding:10px 12px;font-weight:600;">Timestamp</th>
-                <th style="position:sticky;top:0;background:#f8fafc;z-index:10;border-bottom:1px solid #e2e8f0;padding:10px 12px;font-weight:600;">Status</th>
-                <th style="position:sticky;top:0;background:#f8fafc;z-index:10;border-bottom:1px solid #e2e8f0;padding:10px 12px;font-weight:600;">Details</th>
+              <tr style="background:var(--surface-alt);border-bottom:1px solid var(--border-color);text-align:left;color:var(--text-secondary);">
+                <th style="position:sticky;top:0;background:var(--surface-alt);z-index:10;border-bottom:1px solid var(--border-color);padding:10px 12px;font-weight:600;">Timestamp</th>
+                <th style="position:sticky;top:0;background:var(--surface-alt);z-index:10;border-bottom:1px solid var(--border-color);padding:10px 12px;font-weight:600;">Status</th>
+                <th style="position:sticky;top:0;background:var(--surface-alt);z-index:10;border-bottom:1px solid var(--border-color);padding:10px 12px;font-weight:600;">Details</th>
               </tr>
             </thead>
             <tbody>
               ${(cfg.history && cfg.history.length > 0) ? cfg.history.map(log => `
-                <tr style="border-bottom:1px solid #f1f5f9;">
+                <tr style="border-bottom:1px solid var(--border-color);">
                   <td style="padding:10px 12px;color:var(--text-primary);white-space:nowrap;">
                     ${new Date(log.timestamp).toLocaleString('en-IN', {day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit', hour12:true})}
                   </td>
