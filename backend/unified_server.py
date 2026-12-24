@@ -3097,6 +3097,25 @@ def _format_intern_phase(record: dict, phase_key: str) -> dict:
     }
 
 
+def _intern_onboarding_summary(record: dict):
+    """What HR still has to do for an intern synced from the onboarding app; None for interns added by hand."""
+    meta = (record or {}).get("metadata")
+    if not isinstance(meta, dict) or meta.get("source") != "onboarding_app":
+        return None
+    salary_fields = {"paid": "paid_salary", "probation": "probation_salary", "postprob": "postprob_salary"}
+    still_blank = [phase for phase in (meta.get("salaries_to_enter") or [])
+                   if phase in salary_fields and record.get(INTERN_FIELDS[salary_fields[phase]]) in (None, "", 0)]
+    return {
+        "source": "onboarding_app",
+        "offer_id": meta.get("onboarding_offer_id"),
+        "personal_email": meta.get("personal_email"),
+        "office_email_pending": bool(meta.get("office_email_pending")),
+        "salaries_to_enter": still_blank,
+        "reporting_manager": meta.get("reporting_manager") or "",
+        "work_location": meta.get("work_location") or "",
+    }
+
+
 def _format_intern_record(record: dict) -> dict:
     if not record:
         return {}
@@ -3110,7 +3129,8 @@ def _format_intern_record(record: dict) -> dict:
         "record_id": record.get(INTERN_FIELDS['primary']) or record.get('crc6f_hr_interndetailsid'),
         "created_on": record.get('createdon'),
         "fields": record,
-        "phases": phases
+        "phases": phases,
+        "onboarding": _intern_onboarding_summary(record),
     }
 
 
@@ -10712,12 +10732,21 @@ def get_all_employees():
 
 @app.route('/api/employees', methods=['POST'])
 def create_employee():
+    return _create_employee_from_data(request.get_json(force=True))
+
+
+def _create_employee_from_data(data, create_login=True):
+    """Create an employee (and, unless create_login is False, their sign-in account and credentials email).
+
+    The intern sync from the onboarding app passes create_login=False: the sign-in is made later, when HR
+    gives the intern their office email (see _start_office_email_login).
+    """
     try:
         token = get_access_token()
         entity_set = get_employee_entity_set(token)
         field_map = get_field_map(entity_set)
-        data = request.get_json(force=True)
-        
+        data = data or {}
+
         # Build payload based on table structure
         payload = {}
         
@@ -10827,7 +10856,7 @@ def create_employee():
         created = create_record(entity_set, payload)
         
         # Auto-create login record for the new employee
-        if email:
+        if email and create_login:
             try:
                 print(f"\n   [USER] Creating login record for {email}")
                 
@@ -10944,6 +10973,7 @@ def create_employee():
 # ================== INTERN ROUTES ==================
 def _build_intern_select_fields(include_system=False):
     base = {v for v in INTERN_FIELDS.values() if v}
+    base.add("metadata")  # onboarding-app sync details (office email pending, salaries to enter)
     if include_system:
         base.update({"createdon", "modifiedon"})
     else:
@@ -11063,6 +11093,7 @@ def list_interns():
                 "employee_id": rec.get(INTERN_FIELDS['employee_id']),
                 "record_id": rec.get(INTERN_FIELDS['primary']) or rec.get('crc6f_hr_interndetailsid'),
                 "created_on": rec.get('createdon'),
+                "onboarding": _intern_onboarding_summary(rec),
             })
 
         return jsonify({
@@ -11357,6 +11388,223 @@ def create_intern():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# ================== ONBOARDING APP -> INTERN SYNC ==================
+# The VTAB recruitment (onboarding) app calls this once a candidate accepts their offer. The request is
+# signed with ONBOARDING_SYNC_SECRET instead of a person's sign-in (see onboarding_sync.py). It creates the
+# employee (flag Intern, personal email, no sign-in yet) and the intern record with the four phases.
+import onboarding_sync as _onb_sync
+
+_EMPLOYEE_SYNC_COLUMNS = "crc6f_employeeid,crc6f_email,crc6f_firstname,crc6f_lastname,crc6f_designation,metadata"
+
+
+def _ilike_exact(value: str) -> str:
+    """An ilike pattern matching ``value`` exactly but ignoring case (escapes % and _, common in emails)."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _employee_by_email(email: str):
+    if not email:
+        return None
+    rows = (get_supabase().table(EMPLOYEE_ENTITY).select(_EMPLOYEE_SYNC_COLUMNS)
+            .ilike("crc6f_email", _ilike_exact(email.strip())).limit(2).execute().data or [])
+    return rows[0] if rows else None
+
+
+def _employee_by_id(employee_id: str):
+    rows = (get_supabase().table(EMPLOYEE_ENTITY).select(_EMPLOYEE_SYNC_COLUMNS)
+            .eq("crc6f_employeeid", employee_id).limit(1).execute().data or [])
+    return rows[0] if rows else None
+
+
+def _login_by_username(email: str):
+    if not email:
+        return None
+    rows = (get_supabase().table(LOGIN_TABLE).select("crc6f_hr_login_detailsid,crc6f_username")
+            .ilike("crc6f_username", _ilike_exact(email.strip())).limit(1).execute().data or [])
+    return rows[0] if rows else None
+
+
+def _merge_metadata(table: str, key_field: str, key: str, current, updates: dict) -> dict:
+    merged = dict(current or {})
+    merged.update(updates)
+    get_supabase().table(table).update({"metadata": merged}).eq(key_field, key).execute()
+    return merged
+
+
+def _create_login_record(employee_id: str, email: str, first_name: str, last_name: str, designation: str) -> None:
+    """The sign-in account create_employee makes, with the default password emailed to ``email``."""
+    access_level = _login_level_for(designation)
+    default_password = os.getenv("DEFAULT_USER_PASSWORD", "Temp@123")
+    create_record(LOGIN_TABLE, {
+        "crc6f_username": email,
+        "crc6f_password": _hash_password(default_password),
+        "crc6f_accesslevel": access_level,
+        "crc6f_userid": generate_user_id(employee_id, first_name),
+        "crc6f_employeename": f"{first_name} {last_name}".strip(),
+        "crc6f_user_status": "Active",
+        "crc6f_loginattempts": 0,
+    })
+    send_login_credentials_email(
+        {"email": email, "firstname": first_name, "lastname": last_name, "employee_id": employee_id},
+        {"username": email, "password": default_password},
+    )
+
+
+def _check_new_email_is_free(employee_id: str, new_email: str):
+    """An error message if another employee, or another person's sign-in, already uses ``new_email``."""
+    other = _employee_by_email(new_email)
+    if other and str(other.get("crc6f_employeeid") or "").upper() != str(employee_id).upper():
+        return f"{new_email} is already the email of {other.get('crc6f_employeeid')}."
+    return None
+
+
+def _update_login_for_email_change(employee_id: str, before: dict, new_email: str) -> str:
+    """Keep the sign-in in step with an employee's new email. Returns what was done.
+
+    * "moved": the sign-in that used the old email now uses the new one (works for every employee).
+    * "created": an intern synced from the onboarding app was waiting for an office email; their sign-in is
+      made now with the new email, and the default password goes to that inbox.
+    * "none": the employee had no sign-in and wasn't waiting for one; nothing to do.
+    """
+    old_email = str(before.get("crc6f_email") or "").strip()
+    meta = dict(before.get("metadata") or {})
+    login = _login_by_username(old_email) if old_email else None
+    if login:
+        get_supabase().table(LOGIN_TABLE).update({"crc6f_username": new_email}).eq(
+            "crc6f_hr_login_detailsid", login["crc6f_hr_login_detailsid"]).execute()
+        result = "moved"
+    elif meta.get("office_email_pending"):
+        _create_login_record(employee_id, new_email, before.get("crc6f_firstname") or "",
+                             before.get("crc6f_lastname") or "", before.get("crc6f_designation") or "Intern")
+        result = "created"
+    else:
+        return "none"
+    if meta.get("office_email_pending"):
+        now_iso = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+        _merge_metadata(EMPLOYEE_ENTITY, "crc6f_employeeid", employee_id, meta,
+                        {"office_email_pending": False, "office_email": new_email, "office_email_set_at": now_iso})
+        for intern in (get_supabase().table(INTERN_ENTITY).select("crc6f_internid,metadata")
+                       .eq("crc6f_employeeid", employee_id).execute().data or []):
+            _merge_metadata(INTERN_ENTITY, "crc6f_internid", intern["crc6f_internid"], intern.get("metadata"),
+                            {"office_email_pending": False, "office_email": new_email})
+    return result
+
+
+def _sync_response(status: int, **fields):
+    return jsonify({"success": status < 400, **fields}), status
+
+
+@app.route('/api/integrations/onboarding/intern', methods=['POST'])
+def onboarding_sync_intern():
+    body = request.get_data(cache=True) or b""
+    try:
+        _onb_sync.verify_signature(
+            os.getenv("ONBOARDING_SYNC_SECRET", ""),
+            request.headers.get(_onb_sync.TIMESTAMP_HEADER, ""),
+            request.headers.get(_onb_sync.SIGNATURE_HEADER, ""),
+            body,
+        )
+        try:
+            data = json.loads(body.decode("utf-8") or "null")
+        except ValueError:
+            raise _onb_sync.SyncError("Body isn't valid JSON.")
+        info = _onb_sync.read_request(data)
+    except _onb_sync.SyncError as err:
+        return _sync_response(err.status, error=str(err))
+    try:
+        return _sync_intern_from_onboarding(info)
+    except _onb_sync.SyncError as err:
+        return _sync_response(err.status, error=str(err))
+    except Exception as err:
+        print(f"[ONBOARDING-SYNC] Failed for offer {info.get('offer_id')}: {err}")
+        traceback.print_exc()
+        return _sync_response(500, error="Couldn't create the intern. Please try again.")
+
+
+def _sync_intern_from_onboarding(info: dict):
+    sb = get_supabase()
+    offer_id = info["offer_id"]
+    now_iso = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+
+    # Already synced this offer (a retry or a second delivery): answer with what was made the first time.
+    done = (sb.table(INTERN_ENTITY).select("crc6f_internid,crc6f_employeeid")
+            .eq("metadata->>onboarding_offer_id", offer_id).limit(1).execute().data or [])
+    if done:
+        return _sync_response(200, employee_id=done[0]["crc6f_employeeid"], intern_id=done[0]["crc6f_internid"],
+                              created=False, already_synced=True)
+
+    # The employee: reuse the one with this email, or create them as an Intern without a sign-in.
+    employee = _employee_by_email(info["email"])
+    created_employee = False
+    if not employee:
+        new_employee = {
+            "first_name": info["first_name"], "last_name": info["last_name"], "email": info["email"],
+            "contact_number": info["phone"], "designation": info["designation"], "doj": info["joining_date"],
+            "employee_flag": "Intern", "active": True,
+        }
+        response, status = _create_employee_from_data(new_employee, create_login=False)
+        error = (response.get_json(silent=True) or {}).get("error", "")
+        if status != 201 and info["phone"] and "contact number" in error.lower():
+            # The phone number belongs to someone else already: create without it, HR can add it.
+            new_employee["contact_number"] = ""
+            response, status = _create_employee_from_data(new_employee, create_login=False)
+            error = (response.get_json(silent=True) or {}).get("error", "")
+        if status != 201:
+            raise _onb_sync.SyncError(f"Couldn't create the employee: {error or status}", 409 if status == 400 else 500)
+        employee = _employee_by_email(info["email"])
+        if not employee:
+            raise RuntimeError("Employee was created but can't be found by email.")
+        created_employee = True
+    employee_id = employee["crc6f_employeeid"]
+
+    has_login = _login_by_username(employee.get("crc6f_email") or "") is not None
+    onboarding = {
+        "source": "onboarding_app", "onboarding_offer_id": offer_id,
+        "onboarding_application_id": info["application_id"], "synced_at": now_iso,
+    }
+    employee_meta = dict(onboarding)
+    if not has_login:
+        employee_meta.update({"office_email_pending": True, "personal_email": info["email"]})
+    _merge_metadata(EMPLOYEE_ENTITY, "crc6f_employeeid", employee_id, employee.get("metadata"), employee_meta)
+
+    intern_meta = {
+        **onboarding,
+        "personal_email": info["email"],
+        "office_email_pending": not has_login,
+        "salaries_to_enter": info["salaries_to_enter"],
+        "offer_terms": info["terms"],
+        "reporting_manager": info["reporting_manager"],
+        "work_location": info["work_location"],
+    }
+
+    # An intern record for this employee already exists (made by hand): link it, don't overwrite HR's phases.
+    existing = (sb.table(INTERN_ENTITY).select("crc6f_internid,metadata")
+                .eq("crc6f_employeeid", employee_id).limit(1).execute().data or [])
+    if existing:
+        _merge_metadata(INTERN_ENTITY, "crc6f_internid", existing[0]["crc6f_internid"], existing[0].get("metadata"),
+                        intern_meta)
+        return _sync_response(200, employee_id=employee_id, intern_id=existing[0]["crc6f_internid"],
+                              created=False, already_existed=True, office_email_pending=not has_login)
+
+    intern_id = f"INT-{employee_id}"
+    payload = {INTERN_FIELDS[name]: value for name, value in info["phases"].items()}
+    payload.update({
+        INTERN_FIELDS["intern_id"]: intern_id,
+        INTERN_FIELDS["employee_id"]: employee_id,
+        INTERN_FIELDS["created_by"]: "onboarding-app",
+        "metadata": intern_meta,
+    })
+    create_record(INTERN_ENTITY, payload)
+
+    _employee_cache["data"] = None
+    _employee_cache["timestamp"] = 0.0
+    print(f"[ONBOARDING-SYNC] Offer {offer_id}: intern {intern_id} for {employee_id} "
+          f"({'new' if created_employee else 'existing'} employee; salaries to enter: {info['salaries_to_enter']})")
+    return _sync_response(201, employee_id=employee_id, intern_id=intern_id, created=True,
+                          created_employee=created_employee, office_email_pending=not has_login,
+                          salaries_to_enter=info["salaries_to_enter"])
+
+
 def _extract_record_id(record: dict, prefer_keys=None) -> str:
     """Best-effort extraction of Dataverse primary GUID field from a record."""
     if not record:
@@ -11596,6 +11844,27 @@ def update_employee_api(employee_id):
         if not payload:
             return jsonify({"success": False, "error": "No valid fields provided for update"}), 400
 
+        # A changed email: the sign-in has to follow it (and must not take someone else's).
+        before = None
+        new_email = None
+        if field_map['email'] and "email" in data:
+            new_email = str(data.get("email") or "").strip()
+            payload[field_map['email']] = new_email
+            before = _employee_by_id(employee_id)
+            old_email = str((before or {}).get("crc6f_email") or "").strip()
+            if not new_email:
+                return jsonify({"success": False, "error": "Email can't be empty."}), 400
+            if new_email.lower() == old_email.lower():
+                new_email = None
+            else:
+                taken = _check_new_email_is_free(employee_id, new_email)
+                if not taken:
+                    other_login = _login_by_username(new_email)
+                    if other_login:
+                        taken = f"{new_email} is already used to sign in by another account."
+                if taken:
+                    return jsonify({"success": False, "error": taken}), 400
+
         # Try to extract the primary record id
         prefer_keys = [primary_field, f"{entity_set[:-1]}id", f"{entity_set}id"]  # heuristic
         record_id = _extract_record_id(record, prefer_keys)
@@ -11603,17 +11872,29 @@ def update_employee_api(employee_id):
             return jsonify({"success": False, "error": "Unable to resolve record ID for update"}), 500
 
         update_record(entity_set, record_id, payload)
-        
+
+        login_change = "none"
+        login_warning = None
+        if new_email and before:
+            try:
+                login_change = _update_login_for_email_change(employee_id, before, new_email)
+            except Exception as login_err:
+                print(f"[WARN] Email changed for {employee_id} but the sign-in wasn't updated: {login_err}")
+                traceback.print_exc()
+                login_warning = "The email was saved, but the sign-in couldn't be updated. Please try saving again."
+
         # Invalidate employee cache so /api/employees/all returns fresh data
         _employee_cache["data"] = None
         _employee_cache["timestamp"] = 0.0
-        
+
         return jsonify({
             "success": True,
             "employee": {
                 "employee_id": employee_id,
                 "photo": profile_picture
-            }
+            },
+            "login_change": login_change,
+            "warning": login_warning,
         })
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500

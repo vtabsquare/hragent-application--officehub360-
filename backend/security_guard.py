@@ -35,7 +35,9 @@ DEFAULT_LOG = Path(__file__).resolve().parent / "logs" / "security_guard.log"
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 # Reachable without signing in, by design.
-PUBLIC = {"/api/health", "/api/login", "/api/forgot-password", "/api/reset-password", "/api/auth/face-verified"}
+PUBLIC = {"/api/health", "/api/login", "/api/forgot-password", "/api/reset-password", "/api/auth/face-verified",
+          # the onboarding app's server; refuses anything not signed with ONBOARDING_SYNC_SECRET (onboarding_sync.py)
+          "/api/integrations/onboarding/intern"}
 
 # Screens whose data only an admin may read. Other reads are not checked here.
 ADMIN_READS = {"/api/login-accounts"}

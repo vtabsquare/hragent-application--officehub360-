@@ -159,6 +159,38 @@ const renderPhaseCard = (phaseKey, phase) => {
   `;
 };
 
+const escapeText = (value = '') => String(value ?? '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+// Interns synced from the onboarding app: what HR still has to do.
+const ONBOARDING_PHASE_LABELS = { paid: 'Paid Training', probation: 'Probation', postprob: 'Post-Probation' };
+const renderOnboardingNotice = (intern) => {
+  const onb = intern?.onboarding;
+  if (!onb) return '';
+  const todo = [];
+  if (onb.office_email_pending) {
+    todo.push(`<li><strong>Office email pending.</strong> They were added with their personal email
+      (${escapeText(onb.personal_email || '—')}). Set their office email in Employees: their sign-in is created then,
+      and the password goes to the office inbox.</li>`);
+  }
+  if ((onb.salaries_to_enter || []).length) {
+    const which = onb.salaries_to_enter.map((p) => ONBOARDING_PHASE_LABELS[p] || p).join(', ');
+    todo.push(`<li><strong>Salary to enter:</strong> ${escapeText(which)}. Their offer didn't state an amount; use Edit below.</li>`);
+  }
+  const extra = [
+    onb.reporting_manager ? `Reporting manager: ${escapeText(onb.reporting_manager)}` : '',
+    onb.work_location ? `Work location: ${escapeText(onb.work_location)}` : '',
+  ].filter(Boolean).join(' · ');
+  return `
+    <div class="intern-sync-notice">
+      <div><i class="fa-solid fa-user-plus"></i> Added from the onboarding app when they accepted offer
+        <strong>${escapeText(onb.offer_id || '')}</strong>.${extra ? ` ${extra}.` : ''}</div>
+      ${todo.length ? `<ul>${todo.join('')}</ul>` : ''}
+    </div>
+  `;
+};
+
 const renderSummaryCard = (intern) => {
   return `
     <div class="intern-summary-card">
@@ -170,6 +202,7 @@ const renderSummaryCard = (intern) => {
         <p class="intern-sub-meta">Created on: ${formatDate(intern.created_on)}</p>
       </div>
     </div>
+    ${renderOnboardingNotice(intern)}
   `;
 };
 

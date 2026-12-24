@@ -33,6 +33,30 @@ OPS = {"eq": lambda a, b: _cmp(a, b) == 0, "neq": lambda a, b: _cmp(a, b) not in
        "lt": lambda a, b: _cmp(a, b) == -1, "lte": lambda a, b: _cmp(a, b) in (-1, 0)}
 
 
+def _field(row, f):
+    """A column, or a JSON key in one ("metadata->>offer_id"), the way PostgREST reads filters."""
+    if "->>" in f:
+        col, key = f.split("->>", 1)
+        inner = row.get(col)
+        value = inner.get(key) if isinstance(inner, dict) else None
+        return None if value is None else str(value)
+    return row.get(f)
+
+
+def _like_regex(pat):
+    """SQL LIKE pattern -> regex: % and _ are wildcards, a backslash makes the next character literal."""
+    out, i = [], 0
+    while i < len(pat):
+        ch = pat[i]
+        if ch == "\\" and i + 1 < len(pat):
+            out.append(re.escape(pat[i + 1]))
+            i += 2
+            continue
+        out.append(".*" if ch == "%" else "." if ch == "_" else re.escape(ch))
+        i += 1
+    return re.compile("^" + "".join(out) + "$", re.I | re.S)
+
+
 class Query:
     def __init__(self, db, name):
         self.db, self.name, self.tests, self.kind, self.payload = db, name, [], "select", None
@@ -47,7 +71,7 @@ class Query:
 
     def __getattr__(self, op):
         if op in OPS:
-            return lambda f, v: self._add(lambda r: OPS[op](r.get(f), v))
+            return lambda f, v: self._add(lambda r: OPS[op](_field(r, f), v))
         raise AttributeError(op)
 
     @property
@@ -63,8 +87,8 @@ class Query:
         return self._add(lambda r: r.get(f) is want)
 
     def ilike(self, f, pat):
-        rx = re.compile("^" + re.escape(pat).replace("%", ".*") + "$", re.I | re.S)
-        return self._add(lambda r: r.get(f) is not None and bool(rx.match(str(r.get(f)))))
+        rx = _like_regex(pat)
+        return self._add(lambda r: _field(r, f) is not None and bool(rx.match(str(_field(r, f)))))
 
     like = ilike
 

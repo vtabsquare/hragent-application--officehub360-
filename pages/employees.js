@@ -1121,6 +1121,14 @@ export const handleUpdateEmployee = (e) => {
 
             closeModal();
             renderEmployeesPage();
+            // A changed email moves the sign-in with it; a synced intern gets their first sign-in now.
+            if (updated?.warning) {
+                alert(updated.warning);
+            } else if (updated?.loginChange === 'created') {
+                alert(`Sign-in created for ${payload.email}. The password has been emailed to that address.`);
+            } else if (updated?.loginChange === 'moved') {
+                alert(`Sign-in updated: they now sign in with ${payload.email}.`);
+            }
         })
         .catch((err) => {
             console.error('Failed to update employee:', err);

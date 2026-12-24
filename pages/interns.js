@@ -23,6 +23,22 @@ const getFilteredInterns = (filter = internSearch) => {
   });
 };
 
+// Interns synced from the onboarding app: what HR still has to do (office email, salaries).
+const PHASE_LABELS = { paid: 'training', probation: 'probation', postprob: 'post-probation' };
+const buildOnboardingBadges = (intern) => {
+  const onb = intern?.onboarding;
+  if (!onb) return '';
+  const badges = ['<span class="intern-sync-badge" title="Added automatically when the candidate accepted their offer">From onboarding</span>'];
+  if (onb.office_email_pending) {
+    badges.push('<span class="intern-sync-badge warn" title="Set their office email in Employees to create their sign-in">Office email pending</span>');
+  }
+  if ((onb.salaries_to_enter || []).length) {
+    const which = onb.salaries_to_enter.map((p) => PHASE_LABELS[p] || p).join(', ');
+    badges.push(`<span class="intern-sync-badge warn" title="Enter the ${which} salary on the intern page">Salary to enter</span>`);
+  }
+  return `<div class="intern-sync-badges">${badges.join('')}</div>`;
+};
+
 const buildInternCards = (filtered) => filtered.map((intern) => {
   const employeeName = intern.employee_id ? (internEmployeeMap[intern.employee_id.toUpperCase()] || intern.employee_id) : 'Intern';
   const initials = employeeName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'IN';
@@ -35,6 +51,7 @@ const buildInternCards = (filtered) => filtered.map((intern) => {
             <div class="employee-name">${employeeName}</div>
             <div class="employee-meta">Employee: ${intern.employee_id || '—'}</div>
             <div class="employee-meta subtle">Created: ${formatDate(intern.created_on)}</div>
+            ${buildOnboardingBadges(intern)}
           </div>
         </div>
         <button class="icon-btn intern-view-btn" data-intern-id="${intern.intern_id}" title="View Details"><i class="fa-solid fa-eye"></i></button>
@@ -56,7 +73,7 @@ const buildInternTableRows = (filtered) => filtered.map((intern) => {
   const employeeName = intern.employee_id ? (internEmployeeMap[intern.employee_id.toUpperCase()] || intern.employee_id) : '—';
   return `
     <tr>
-      <td>${employeeName}</td>
+      <td>${employeeName}${buildOnboardingBadges(intern)}</td>
       <td>${intern.employee_id || '—'}</td>
       <td>${formatDate(intern.created_on)}</td>
       <td>

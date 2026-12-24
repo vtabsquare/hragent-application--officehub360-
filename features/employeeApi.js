@@ -134,7 +134,9 @@ export async function updateEmployee(employeeId, payload) {
   allEmployeesCache = { data: null, fetchedAt: 0 };
   return {
     ...data.employee,
-    photo: toDataUrl(data.employee?.photo || data.employee?.profile_picture)
+    photo: toDataUrl(data.employee?.photo || data.employee?.profile_picture),
+    loginChange: data.login_change || 'none',
+    warning: data.warning || null,
   };
 }
 
