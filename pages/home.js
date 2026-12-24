@@ -1118,6 +1118,11 @@ const setupAutoRefresh = () => {
     }, 5 * 60 * 1000);
 };
 
+const isOnHomeRoute = () => {
+    const h = String(window.location.hash || '').trim();
+    return h === '' || h === '#' || h === '#/' || h.startsWith('#/?');
+};
+
 export const renderHomePage = async () => {
     const appContent = document.getElementById('app-content');
     if (!appContent) return;
@@ -1141,9 +1146,10 @@ export const renderHomePage = async () => {
         // Refresh data in background (stale-while-revalidate pattern)
         loadDashboardData().then(data => {
             const freshHtml = getPageContentHTML('', buildDashboardLayout(data));
-            // Apply fresh dashboard immediately so headline stats/cards don't stay stale.
-            appContent.innerHTML = freshHtml;
             cachePageState('/', freshHtml, data);
+            // Only paint if the user is still viewing the Home route (never hijack another page)
+            if (!isOnHomeRoute()) return;
+            appContent.innerHTML = freshHtml;
             // Re-apply hydration with fresh data
             hydrateUserScoreboard(data);
             hydrateAnnouncementsCard();
@@ -1242,9 +1248,11 @@ export const renderHomePage = async () => {
     try {
         const dashboardData = await loadDashboardData();
         const renderedHtml = getPageContentHTML('', buildDashboardLayout(dashboardData));
-        appContent.innerHTML = renderedHtml;
         // Cache the rendered page for instant re-navigation
         cachePageState('/', renderedHtml, dashboardData);
+        // Only paint if the user is still viewing the Home route (never hijack another page)
+        if (!isOnHomeRoute()) return;
+        appContent.innerHTML = renderedHtml;
         hydrateUserScoreboard(dashboardData);
         hydrateAnnouncementsCard();
         hydrateHomeTop();
@@ -1253,6 +1261,7 @@ export const renderHomePage = async () => {
         setupAutoRefresh();
     } catch (error) {
         console.error('❌ Failed to render dashboard:', error);
+        if (!isOnHomeRoute()) return;
         appContent.innerHTML = getPageContentHTML('Dashboard', `
             <div class="card error-card">
                 <h3>Unable to load dashboard</h3>

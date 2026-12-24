@@ -4,6 +4,7 @@ import { fetchPendingLeaves, fetchEmployeeLeaves } from './leaveApi.js';
 import { showLeaveApprovalToast, showLeaveRejectionToast } from '../components/toast.js';
 import { isAdminUser } from '../utils/accessControl.js';
 import { fetchCompOffRequests } from './compOffApi.js';
+import { toggleAgentAlertDropdown, refreshAgentAlertBadge } from './agentAlertsInbox.js';
 
 /**
  * Update notification badge count based on pending leaves
@@ -88,12 +89,14 @@ export const updateNotificationBadge = async () => {
         if (tsElem) tsElem.textContent = timesheetsCount;
         if (attElem) attElem.textContent = attendanceCount;
 
-        // Update badge
-        const badge = document.getElementById('notification-badge');
-        if (badge) {
-            badge.textContent = count;
-            badge.style.display = count > 0 ? 'flex' : 'none';
+        // Update Inbox approval badge (independent from the Agent Alerts bell badge)
+        const inboxBadge = document.getElementById('inbox-approval-badge');
+        if (inboxBadge) {
+            inboxBadge.textContent = count;
+            inboxBadge.style.display = count > 0 ? 'flex' : 'none';
         }
+        // Keep the bell badge synced with unread Agent Alerts
+        refreshAgentAlertBadge().catch(() => {});
     } catch (error) {
         console.error('❌ Error updating notification badge:', error);
     }
@@ -102,15 +105,8 @@ export const updateNotificationBadge = async () => {
 /**
  * Navigate to inbox when bell is clicked
  */
-export const handleNotificationBellClick = () => {
-    const employeeId = state.user?.id || state.user?.employee_id;
-    const email = state.user?.email || '';
-    const isAdmin = isAdminUser();
-    
-    // Navigate to inbox
-    window.location.hash = '#/inbox';
-    
-    console.log('🔔 Navigating to inbox');
+export const handleNotificationBellClick = (event) => {
+    toggleAgentAlertDropdown(event);
 };
 
 // Dummy functions for compatibility (no-op since we're not using separate notifications table)

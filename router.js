@@ -239,8 +239,11 @@ export const router = async () => {
     }
   }
   if (path === '/agent-ops') {
-    // L4 (cross-team viewer) gets the read-only trends view only; the page decides from the server's view of the user
-    if (!(canViewApplication('admin_dashboard') || isL2OrL3User() || isTeamLeadUser())) {
+    // Anyone signed in may view their own personal Agent Alerts at #/agent-ops?tab=alerts.
+    // The full VTAB Agents console remains restricted to admins / L2+ / team leads.
+    const q = new URLSearchParams(String(window.location.hash || '').split('?')[1] || '');
+    const alertsOnly = q.get('tab') === 'alerts';
+    if (!alertsOnly && !(canViewApplication('admin_dashboard') || isL2OrL3User() || isTeamLeadUser())) {
       renderAccessDenied("#/");
       return;
     }

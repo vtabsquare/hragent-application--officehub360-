@@ -50,7 +50,9 @@ def answer(error):
                         "(sql/019_officehub360_v1_2.sql). Please ask your admin."}), 409
     if "22P02" in str(error):  # an id that isn't one
         return jsonify({"success": False, "error": "Not found."}), 404
-    print(f"[DAILY] {type(error).__name__}: {str(error)[:300]}")
+    import traceback
+    print(f"[DAILY] {type(error).__name__}: {str(error)[:300]}", flush=True)
+    traceback.print_exc()
     return jsonify({"success": False, "error": "Something went wrong. Please try again."}), 500
 
 

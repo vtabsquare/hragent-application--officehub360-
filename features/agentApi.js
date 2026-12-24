@@ -38,7 +38,7 @@ async function call(path, { method = 'GET', body, timeoutMs = 10000 } = {}) {
 
 export const agentApi = {
   health: () => call('/health'),
-  myNotifications: (unread = false) => call(`/me/notifications?unread=${unread ? 1 : 0}&limit=30`),
+  myNotifications: (unread = false) => call(`/me/notifications?unread=${unread ? 1 : 0}&limit=30`, { timeoutMs: 25000 }),
   markRead: (id) => call(`/me/notifications/${id}/read`, { method: 'POST' }),
   ack: (id) => call(`/me/notifications/${id}/ack`, { method: 'POST' }),
   readAll: () => call('/me/notifications/read-all', { method: 'POST' }),

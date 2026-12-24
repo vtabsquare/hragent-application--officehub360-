@@ -1,47 +1,124 @@
-/* Scoped premium layout for Projects & Internal Works popup forms.
-   Targets only .project-form-v2, .board-form-v2, and .pw-task-modal so no other pages change.
-   Uses portal theme variables for clean light and dark mode rendering. */
+/* ============================================================================
+   Premium Scoped Redesign for Projects & Internal Works Popup Forms
+   Targets ONLY .project-form-v2, .board-form-v2, and .pw-task-modal so no
+   other pages or modals in the application are affected.
+   ============================================================================ */
 
+/* ---- Modal Shell ---- */
 .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) {
-  width: min(780px, calc(100vw - 32px));
-  max-width: 780px;
+  width: min(760px, calc(100vw - 32px));
+  max-width: 760px;
   max-height: calc(100vh - 36px);
-  border-radius: 18px;
-  border: 1px solid var(--border-color);
-  background: var(--surface-color);
-  box-shadow: 0 24px 60px -18px rgba(15, 23, 42, 0.35), 0 8px 20px -10px rgba(15, 23, 42, 0.16);
+  border-radius: 22px;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  background: var(--surface-color, #ffffff);
+  box-shadow:
+    0 32px 72px -18px rgba(15, 23, 42, 0.28),
+    0 12px 28px -12px rgba(79, 70, 229, 0.12),
+    0 0 0 1px rgba(15, 23, 42, 0.03);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-header {
-  padding: 16px 24px 14px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--surface-color);
+  padding: 20px 28px 18px;
+  border-bottom: 1px solid var(--border-color, #e8ecf4);
+  background: linear-gradient(180deg, var(--surface-color, #ffffff) 0%, #fafbff 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-header h2,
 .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-header h3 {
-  font-size: 1.1rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  font-size: 1.22rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--text-primary, #0f172a);
   margin: 0;
 }
 
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: transparent;
+  color: #64748b;
+  font-size: 1.35rem;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-close-btn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+  transform: scale(1.04);
+}
+
 .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-body {
-  padding: 16px 24px;
-  gap: 12px;
-  background: var(--surface-color);
+  padding: 22px 28px 24px;
+  background: var(--surface-color, #ffffff);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
 }
 
 .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer {
-  padding: 12px 24px 14px;
-  border-top: 1px solid var(--border-color);
-  background: var(--surface-alt);
+  padding: 15px 28px;
+  border-top: 1px solid var(--border-color, #e8ecf4);
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 10px;
 }
 
-/* Remove extra outer card boxing inside the modal */
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer .btn {
+  height: 42px;
+  padding: 0 22px;
+  border-radius: 11px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease, background-color 0.16s ease;
+}
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer .btn-secondary {
+  background: #ffffff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer .btn-secondary:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer .btn-primary {
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  color: #ffffff;
+  border: none;
+  box-shadow:
+    0 8px 20px -4px rgba(79, 70, 229, 0.42),
+    0 2px 4px rgba(79, 70, 229, 0.16);
+}
+
+.modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer .btn-primary:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow:
+    0 12px 26px -4px rgba(79, 70, 229, 0.48),
+    0 3px 8px rgba(79, 70, 229, 0.18);
+}
+
+/* ---- Strip Legacy Outer Card Boxes ---- */
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section {
   background: transparent;
   border: 0;
@@ -50,15 +127,14 @@
   margin: 0;
 }
 
-/* Sleek single-line intro header instead of tall block */
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 0 10px;
-  margin: 0 0 14px;
-  border-bottom: 1px solid var(--border-color);
+  padding: 0 0 12px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid #eef2f6;
 }
 
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header .form-eyebrow {
@@ -66,122 +142,226 @@
 }
 
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header h3 {
-  font-size: 0.92rem;
+  font-size: 0.94rem;
   font-weight: 700;
-  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  color: var(--text-primary, #0f172a);
   margin: 0;
 }
 
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header .form-section-copy {
   font-size: 0.78rem;
-  color: var(--text-muted);
+  color: #64748b;
   margin: 0;
   text-align: right;
 }
 
-/* True crisp 2-column grid on desktop */
+/* ---- Grid & Field Layout ---- */
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-grid.two-col {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
+  gap: 16px 18px;
   align-items: start;
 }
 
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field {
-  gap: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
 
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-label {
   font-size: 0.76rem;
   font-weight: 650;
-  letter-spacing: 0.02em;
-  color: var(--text-secondary);
+  letter-spacing: 0.015em;
+  color: #334155;
+  margin: 0;
 }
 
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .helper-text,
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-copy {
   font-size: 0.74rem;
-  line-height: 1.35;
-  color: var(--text-muted);
+  line-height: 1.4;
+  color: #64748b;
+  margin: 2px 0 0;
 }
 
-/* Compact, polished inputs & selects */
-:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-wrapper {
-  position: relative;
-}
-
-:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control {
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border-color);
-  background: var(--surface-alt);
-  color: var(--text-primary);
-  font-size: 0.88rem;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
-}
-
-:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon .input-control {
-  padding-left: 36px;
+/* ---- FIX DOUBLE BORDER: Strip .with-icon .input-wrapper chrome completely ---- */
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-wrapper,
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon .input-wrapper {
+  position: relative !important;
+  display: block !important;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  gap: 0 !important;
+  min-width: 0 !important;
+  width: 100% !important;
 }
 
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon .input-wrapper > i {
-  font-size: 0.82rem;
-  left: 12px;
-  color: var(--text-muted);
+  position: absolute !important;
+  left: 13px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  font-size: 0.84rem !important;
+  color: #64748b !important;
+  pointer-events: none !important;
+  z-index: 2 !important;
+  transition: color 0.16s ease !important;
 }
 
-:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:hover {
-  border-color: var(--border-hover);
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon:focus-within .input-wrapper > i {
+  color: #4f46e5 !important;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon:has(textarea) .input-wrapper > i {
+  top: 15px !important;
+  transform: none !important;
+}
+
+/* ---- Single Crisp Premium Input / Select / Textarea ---- */
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control {
+  width: 100% !important;
+  height: 44px !important;
+  padding: 0 14px !important;
+  border-radius: 11px !important;
+  border: 1.5px solid #e2e8f0 !important;
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  font-family: inherit !important;
+  font-size: 0.88rem !important;
+  font-weight: 500 !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease !important;
+  box-sizing: border-box !important;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon .input-control {
+  padding-left: 38px !important;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) select.input-control {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  padding-right: 34px !important;
+  cursor: pointer !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 11px center !important;
+  background-size: 15px 15px !important;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control::placeholder {
+  color: #94a3b8 !important;
+  font-weight: 400 !important;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:hover:not(:disabled) {
+  border-color: #cbd5e1 !important;
+  background: #ffffff !important;
 }
 
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:focus {
-  outline: none;
-  background: var(--surface-color);
-  border-color: var(--border-focus);
-  box-shadow: 0 0 0 3px var(--primary-glass);
+  outline: none !important;
+  background: #ffffff !important;
+  border-color: #6366f1 !important;
+  box-shadow: 0 0 0 3.5px rgba(99, 102, 241, 0.14) !important;
 }
 
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) textarea.input-control {
-  height: auto;
-  min-height: 68px;
-  max-height: 112px;
-  padding: 9px 12px;
-  line-height: 1.45;
-  resize: vertical;
+  height: auto !important;
+  min-height: 82px !important;
+  max-height: 140px !important;
+  padding: 11px 14px !important;
+  line-height: 1.5 !important;
+  resize: vertical !important;
 }
 
 :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-field.with-icon textarea.input-control {
-  padding-left: 36px;
+  padding-left: 38px !important;
 }
 
-/* Version section 3-card horizontal selector */
+/* ---- Assigned Contributors Multi-Select Box ---- */
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .multi-select-container,
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .contributor-select,
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .pw-contrib-box,
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .pw-contrib-picker {
+  border: 1.5px solid #e2e8f0 !important;
+  border-radius: 12px !important;
+  background: #f8fafc !important;
+  min-height: 56px !important;
+  padding: 10px 12px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease !important;
+}
+
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .multi-select-container:focus-within,
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .pw-contrib-box:focus-within,
+:is(.project-form-v2, .board-form-v2, .pw-task-modal) .pw-contrib-picker:focus-within {
+  background: #ffffff !important;
+  border-color: #6366f1 !important;
+  box-shadow: 0 0 0 3.5px rgba(99, 102, 241, 0.14) !important;
+}
+
+/* ---- Phase Status Grid (Spacious, Zero Clipping!) ---- */
+.pw-task-modal .pw-phase-title,
+.pw-task-modal .pw-section-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #475569;
+  margin: 18px 0 10px;
+  padding-top: 14px;
+  border-top: 1px solid #eef2f6;
+}
+
+.pw-task-modal .pw-phase-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px 16px !important;
+}
+
+.pw-task-modal .pw-phase-grid .form-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+/* ---- Version Section 3-Card Horizontal Selector ---- */
 .board-form-v2 .vt-section-pick {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .board-form-v2 .vt-section-pick > label {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-  background: var(--surface-alt);
+  gap: 5px;
+  padding: 13px 14px;
+  border-radius: 13px;
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
   cursor: pointer;
-  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
 .board-form-v2 .vt-section-pick > label:hover {
-  border-color: var(--border-hover);
+  border-color: #cbd5e1;
+  background: #ffffff;
+  transform: translateY(-1px);
 }
 
 .board-form-v2 .vt-section-pick > label:has(input:checked) {
-  border-color: var(--primary-color);
-  background: var(--primary-soft);
-  box-shadow: 0 0 0 2px var(--primary-glass);
+  border-color: #6366f1;
+  background: rgba(99, 102, 241, 0.06);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14);
 }
 
 .board-form-v2 .vt-section-pick > label > span:first-child {
@@ -189,8 +369,9 @@
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  font-size: 0.84rem;
-  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--text-primary, #0f172a);
 }
 
 .board-form-v2 .vt-section-pick input[type="radio"] {
@@ -199,41 +380,72 @@
   min-width: 15px !important;
   flex: 0 0 auto !important;
   margin: 0 !important;
-  accent-color: var(--primary-color);
+  accent-color: #4f46e5;
   cursor: pointer;
 }
 
 .board-form-v2 .vt-section-pick > label .form-section-copy {
   font-size: 0.72rem;
-  line-height: 1.3;
-  color: var(--text-secondary);
+  line-height: 1.35;
+  color: #64748b;
 }
 
-/* Compact phase grid inside New Task modal */
-.pw-task-modal .pw-phase-grid {
-  gap: 10px 12px;
-}
-
-/* Dark mode polish */
+/* ---- Dark Mode Polish ---- */
 body.dark-theme .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal),
 [data-theme="dark"] .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) {
-  box-shadow: 0 28px 70px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.16);
+  box-shadow: 0 32px 80px -16px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(148, 163, 184, 0.12);
+}
+
+body.dark-theme .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-header,
+[data-theme="dark"] .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-header {
+  background: var(--surface-color, #111827);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+body.dark-theme .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer,
+[data-theme="dark"] .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer {
+  background: rgba(15, 23, 42, 0.85);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+body.dark-theme .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer .btn-secondary,
+[data-theme="dark"] .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer .btn-secondary {
+  background: #1e293b;
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+}
+
+body.dark-theme :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-label,
+[data-theme="dark"] :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-label {
+  color: #cbd5e1;
 }
 
 body.dark-theme :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control,
 [data-theme="dark"] :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control {
   color-scheme: dark;
-  background: #141c2f;
+  background: #141c2f !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+  color: #f1f5f9 !important;
+}
+
+body.dark-theme :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:hover:not(:disabled),
+[data-theme="dark"] :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:hover:not(:disabled) {
+  background: #1a243b !important;
+  border-color: rgba(148, 163, 184, 0.36) !important;
 }
 
 body.dark-theme :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:focus,
 [data-theme="dark"] :is(.project-form-v2, .board-form-v2, .pw-task-modal) .input-control:focus {
-  background: #1a243b;
+  background: #1e293b !important;
+  border-color: #818cf8 !important;
+  box-shadow: 0 0 0 3.5px rgba(129, 140, 248, 0.2) !important;
 }
 
 body.dark-theme .board-form-v2 .vt-section-pick > label,
 [data-theme="dark"] .board-form-v2 .vt-section-pick > label {
   background: #141c2f;
+  border-color: rgba(148, 163, 184, 0.22);
 }
 
 body.dark-theme .board-form-v2 .vt-section-pick > label:has(input:checked),
@@ -242,17 +454,25 @@ body.dark-theme .board-form-v2 .vt-section-pick > label:has(input:checked),
   border-color: #818cf8;
 }
 
-/* Clean mobile / narrow split-screen fallback */
+/* ---- Mobile / Narrow Split-Screen Fallback ---- */
 @media (max-width: 680px) {
   .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) {
     width: calc(100vw - 20px);
     max-height: calc(100vh - 20px);
-    border-radius: 14px;
+    border-radius: 16px;
+  }
+
+  .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-header,
+  .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-body,
+  .modal:has(.project-form-v2, .board-form-v2, .pw-task-modal) .modal-footer {
+    padding-left: 18px;
+    padding-right: 18px;
   }
 
   :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-grid.two-col,
+  .pw-task-modal .pw-phase-grid,
   .board-form-v2 .vt-section-pick {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr !important;
   }
 
   :is(.project-form-v2, .board-form-v2, .pw-task-modal) .form-section-header {

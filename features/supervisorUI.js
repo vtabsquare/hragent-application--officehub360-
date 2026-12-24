@@ -79,6 +79,8 @@ function styles() {
 .sv-toast .sv-facts{margin-top:12px}.sv-toast .sv-fact{text-align:center;padding:8px 4px}.sv-toast .sv-fact b{font-size:13.5px}
 .sv-toast .sv-actions{flex-direction:row;margin-top:12px}.sv-toast .sv-btn{padding:10px 14px;font-size:12.5px;border-radius:12px}
 .sv-dock{position:fixed;right:98px;bottom:30px;z-index:2147481000}
+/* demo recording: brain button hidden, its code still runs. Delete the next line to bring it back */
+#sv-dock{display:none!important}
 .sv-fab{width:48px;height:48px;border-radius:17px;border:0;cursor:pointer;color:#fff;font-size:18px;background:linear-gradient(140deg,#312e81,#6366f1 60%,#8b5cf6);box-shadow:0 16px 30px -12px rgba(79,70,229,.8);transition:transform .2s}
 .sv-fab:hover{transform:translateY(-2px) scale(1.04)}
 .sv-badge{position:absolute;top:-6px;right:-6px;min-width:19px;height:19px;border-radius:10px;background:#ef4444;color:#fff;font:800 11px/19px Inter,system-ui,sans-serif;text-align:center;border:2px solid #fff}

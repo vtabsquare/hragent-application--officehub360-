@@ -10,13 +10,36 @@ import { renderSettingsLayout } from '../components/settingsLayout.js';
 let cachedEmployees = [];
 let isLoading = false;
 let currentFilter = 'all';
+let currentStatusFilter = 'active';
+const FACEAUTH_STATUS_FILTERS = ['active', 'inactive', 'all'];
+
+const isEmployeeActive = (emp) => {
+    if (typeof emp?.active === 'boolean') return emp.active;
+    const raw = String(emp?.status ?? emp?.active ?? '').trim().toLowerCase();
+    if (!raw) return true;
+    return raw === 'active' || raw === 'true' || raw === '1' || raw === 'yes';
+};
+
+function getStatusFilteredEmployees() {
+    if (currentStatusFilter === 'all') return cachedEmployees;
+    return cachedEmployees.filter((e) => currentStatusFilter === 'active' ? isEmployeeActive(e) : !isEmployeeActive(e));
+}
+
+function getStatusSegmentHTML() {
+    const counts = {
+        active: cachedEmployees.filter(isEmployeeActive).length,
+        inactive: cachedEmployees.filter((e) => !isEmployeeActive(e)).length,
+        all: cachedEmployees.length,
+    };
+    return FACEAUTH_STATUS_FILTERS.map((k) => `<button type="button" role="tab" aria-selected="${k === currentStatusFilter}" class="emp-status-btn ${k === currentStatusFilter ? 'active' : ''}" data-faceauth-status="${k}">${k[0].toUpperCase()}${k.slice(1)} <span class="count">${counts[k]}</span></button>`).join('');
+}
 
 function applyFilterAndRender() {
-    let filtered = cachedEmployees;
+    let filtered = getStatusFilteredEmployees();
     if (currentFilter === 'enabled') {
-        filtered = cachedEmployees.filter(e => e.face_auth_required);
+        filtered = filtered.filter(e => e.face_auth_required);
     } else if (currentFilter === 'disabled') {
-        filtered = cachedEmployees.filter(e => !e.face_auth_required);
+        filtered = filtered.filter(e => !e.face_auth_required);
     }
     
     const tableContainer = document.getElementById('faceauth-table-container');
@@ -26,7 +49,21 @@ function applyFilterAndRender() {
     
     const countDisplay = document.getElementById('employee-count-display');
     if (countDisplay) {
-        countDisplay.textContent = `${filtered.length} employees`;
+        countDisplay.textContent = `${filtered.length} employee${filtered.length === 1 ? '' : 's'}`;
+    }
+
+    const segmentEl = document.getElementById('faceauth-status-segment');
+    if (segmentEl) {
+        segmentEl.innerHTML = getStatusSegmentHTML();
+        segmentEl.querySelectorAll('[data-faceauth-status]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const next = btn.getAttribute('data-faceauth-status');
+                if (FACEAUTH_STATUS_FILTERS.includes(next) && next !== currentStatusFilter) {
+                    currentStatusFilter = next;
+                    applyFilterAndRender();
+                }
+            });
+        });
     }
 }
 
@@ -236,23 +273,28 @@ export async function renderFaceAuthSettings() {
     cachedEmployees = await fetchFaceAuthSettings();
     isLoading = false;
     
-    currentFilter = 'all'; // Reset filter on page load
+    currentFilter = 'all'; // Reset face-auth filter on page load
+    currentStatusFilter = 'active'; // Default to Active employees first
+    const initialEmployees = getStatusFilteredEmployees();
     
     // Render full page
     container.innerHTML = getPageContentHTML('Settings', renderSettingsLayout('faceauth-settings', `
         <div class="card">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+            <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px;">
                 <div>
                     <h3 style="margin: 0;"><i class="fa-solid fa-shield-halved"></i> FaceAuth Settings</h3>
                     <p class="allocation-description" style="margin: 4px 0 0 0;">Manage face verification requirements for employees.</p>
                 </div>
-                <div style="display: flex; align-items: center; gap: 12px;">
+                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+                    <div id="faceauth-status-segment" class="emp-status-segment" role="tablist" aria-label="Employee status">
+                        ${getStatusSegmentHTML()}
+                    </div>
                     <select id="faceauth-filter" class="form-control" style="padding: 6px 12px; border-radius: 4px; border: 1px solid var(--border-color, #ccc); background-color: var(--bg-color, #fff); color: var(--text-primary, #333); font-size: 13px; outline: none; cursor: pointer;">
                         <option value="all">All Users</option>
                         <option value="enabled">Enabled Only</option>
                         <option value="disabled">Disabled Only</option>
                     </select>
-                    <span id="employee-count-display" style="font-size: 13px; color: var(--text-secondary);">${cachedEmployees.length} employees</span>
+                    <span id="employee-count-display" style="font-size: 13px; color: var(--text-secondary);">${initialEmployees.length} employee${initialEmployees.length === 1 ? '' : 's'}</span>
                 </div>
             </div>
             
@@ -267,13 +309,26 @@ export async function renderFaceAuthSettings() {
             </div>
             
             <div id="faceauth-table-container">
-                ${renderTable(cachedEmployees)}
+                ${renderTable(initialEmployees)}
             </div>
         </div>
     `));
     
     // Add event listeners
     document.addEventListener('click', handleToggleClick);
+
+    const segmentEl = document.getElementById('faceauth-status-segment');
+    if (segmentEl) {
+        segmentEl.querySelectorAll('[data-faceauth-status]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const next = btn.getAttribute('data-faceauth-status');
+                if (FACEAUTH_STATUS_FILTERS.includes(next) && next !== currentStatusFilter) {
+                    currentStatusFilter = next;
+                    applyFilterAndRender();
+                }
+            });
+        });
+    }
     
     const filterSelect = document.getElementById('faceauth-filter');
     if (filterSelect) {

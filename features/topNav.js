@@ -54,7 +54,10 @@ function buildMenu(sidebar, { primary, labels }) {
     if (!list || list.querySelector('.l1-more')) return null;
 
     const title = sidebar.querySelector('.sidebar-title');
-    if (title) title.textContent = 'Vtab Square';
+    if (title && !title.classList.contains('oa-wordmark')) {
+        title.classList.add('oa-wordmark');
+        title.innerHTML = '<span class="oa-wm-dark">Office</span><span class="oa-wm-accent">Agent</span><span class="oa-wm-dark">360</span>';
+    }
 
     const byKey = new Map();
     const extras = [];

@@ -9,6 +9,9 @@ import { mountPrompt } from '../features/agentPrompt.js';
 import { renderCard } from '../features/actionCard.js';
 import { openBuilder, openVersions } from '../features/scenarioBuilder.js';
 import { caseTalk, checksTalk, finding, learnNames, plain } from '../features/agentTalk.js';
+import { renderAgentAlertsView, refreshAgentAlertBadge } from '../features/agentAlertsInbox.js';
+import { isL2OrL3User, isTeamLeadUser } from '../utils/accessControl.js';
+import { canViewApplication } from '../utils/roleSettings.js';
 
 const ROUTE = '#/agent-ops';
 const FEED_MS = 3000;
@@ -982,11 +985,28 @@ async function pollFeed() {
 export const renderAgentOpsPage = async () => {
   stop();
   injectStyles();
+  const root = document.getElementById('app-content');
+  const hashQ = new URLSearchParams(String(window.location.hash).split('?')[1] || '');
+  const wantAlerts = hashQ.get('tab') === 'alerts';
+  const canSeeFullOps = Boolean(canViewApplication('admin_dashboard') || isL2OrL3User() || isTeamLeadUser());
+
+  // Non-admin users: ONLY show their own personal Agent Alerts & Notifications (never full VTAB Agents console)
+  if (!canSeeFullOps) {
+    root.innerHTML = `<div class="page-body page-fade-in" id="ops-alerts-standalone"></div>`;
+    await renderAgentAlertsView(document.getElementById('ops-alerts-standalone'), { standalone: true, toast });
+    refreshAgentAlertBadge().catch(() => {});
+    return;
+  }
+
   S.admin = isAdminUser();
   Object.assign(S, { msgSince: 0, stepSince: 0, messages: [], workflows: [], sig: {}, convo: null, thread: '', agent: '', allRows: false, more: false, playbookPending: 0 });
-  const root = document.getElementById('app-content');
   root.innerHTML = `<div class="page-body page-fade-in"><div class="ops">${empty('Connecting to the agents…')}</div></div>`;
   try { await refreshOverview(); } catch (e) {
+    if (wantAlerts) {
+      root.innerHTML = `<div class="page-body page-fade-in" id="ops-alerts-standalone"></div>`;
+      await renderAgentAlertsView(document.getElementById('ops-alerts-standalone'), { standalone: true, toast });
+      return;
+    }
     root.innerHTML = `<div class="page-body page-fade-in">${offline(e)}</div>`;
     return;
   }
@@ -994,13 +1014,67 @@ export const renderAgentOpsPage = async () => {
   const u = S.overview?.user || {};
   if (u.is_admin || u.level === 'L5') S.admin = true;
   // L4 = cross-team viewer: trends only - never the live room, never a reviewer
-  if (u.level === 'L4' && !u.is_admin) { await renderTrendsView(root); return; }
+  if (u.level === 'L4' && !u.is_admin) {
+    if (wantAlerts) {
+      root.innerHTML = `<div class="page-body page-fade-in" id="ops-alerts-standalone"></div>`;
+      await renderAgentAlertsView(document.getElementById('ops-alerts-standalone'), { standalone: true, toast });
+      return;
+    }
+    await renderTrendsView(root);
+    return;
+  }
   S.l3 = Boolean((u.is_admin || u.level === 'L5') && u.level !== 'L4');  // admins and super admins
   S.hr = Boolean(u.level !== 'L4' && (u.is_admin || ['L2', 'L3', 'L5'].includes(u.level)));
   if (S.tab === 'knowledge' && !S.hr) S.tab = 'learning';
   await refreshRegister();
   if (!onRoute()) return;
-  root.innerHTML = `<div class="page-body page-fade-in">${shell()}</div>`;
+
+  const switcherHTML = `
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+      <div class="aa-tabs" role="tablist" aria-label="VTAB Agents view">
+        <button type="button" role="tab" aria-selected="${wantAlerts}" class="aa-tab ${wantAlerts ? 'active' : ''}" id="ops-mode-alerts">
+          <i class="fa-solid fa-bell"></i><span>Alerts &amp; Notifications</span>
+        </button>
+        <button type="button" role="tab" aria-selected="${!wantAlerts}" class="aa-tab ${!wantAlerts ? 'active' : ''}" id="ops-mode-ops">
+          <i class="fa-solid fa-tower-broadcast"></i><span>Operations &amp; Logs</span>
+        </button>
+      </div>
+    </div>
+  `;
+
+  root.innerHTML = `
+    <div class="page-body page-fade-in">
+      ${switcherHTML}
+      <div id="ops-alerts-panel" style="display:${wantAlerts ? 'block' : 'none'};"></div>
+      <div id="ops-main-panel" style="display:${wantAlerts ? 'none' : 'block'};">${shell()}</div>
+    </div>
+  `;
+
+  const alertsPanel = document.getElementById('ops-alerts-panel');
+  const mainPanel = document.getElementById('ops-main-panel');
+  const btnAlerts = document.getElementById('ops-mode-alerts');
+  const btnOps = document.getElementById('ops-mode-ops');
+  let alertsLoaded = false;
+
+  const setMode = async (mode) => {
+    const showAlerts = mode === 'alerts';
+    if (alertsPanel) alertsPanel.style.display = showAlerts ? 'block' : 'none';
+    if (mainPanel) mainPanel.style.display = showAlerts ? 'none' : 'block';
+    btnAlerts?.classList.toggle('active', showAlerts);
+    btnAlerts?.setAttribute('aria-selected', showAlerts ? 'true' : 'false');
+    btnOps?.classList.toggle('active', !showAlerts);
+    btnOps?.setAttribute('aria-selected', !showAlerts ? 'true' : 'false');
+    if (showAlerts && !alertsLoaded && alertsPanel) {
+      alertsLoaded = true;
+      await renderAgentAlertsView(alertsPanel, { standalone: true, toast });
+    }
+  };
+  btnAlerts?.addEventListener('click', () => setMode('alerts'));
+  btnOps?.addEventListener('click', () => setMode('ops'));
+  if (wantAlerts) {
+    alertsLoaded = true;
+    await renderAgentAlertsView(alertsPanel, { standalone: true, toast });
+  }
 
   root.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { S.tab = b.dataset.tab; renderTab(); }));
   root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { S.filter = b.dataset.filter; S.allRows = false; renderDone(); }));

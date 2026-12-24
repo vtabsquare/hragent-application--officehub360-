@@ -103,6 +103,12 @@ def _check_force_logout_policy():
         decoded = decode_token(token_str)
         if not decoded:
             return
+        try:
+            import demo_mode as _dm_fl
+            if _dm_fl.is_demo_claims(decoded):
+                return
+        except Exception:
+            pass
         user_email = str(decoded.get("email") or "").strip().lower()
         emp_id = str(decoded.get("employee_id") or "").strip().upper()
         if not user_email and not emp_id:
@@ -190,6 +196,13 @@ try:
     app.register_blueprint(bp_agents_feed)
 except Exception as _feed_err:
     print(f"[WARN] Agents feed not loaded: {_feed_err}")
+
+# Isolated public demo sandbox (vtabpublicuser@gmail.com): intercepts BEFORE security_guard and DB routes
+try:
+    import demo_mode
+    demo_mode.install(app, lambda tok: decode_token(tok))
+except Exception as _demo_err:
+    raise RuntimeError(f"Demo sandbox could not start: {_demo_err}") from _demo_err
 
 # Refuses write actions from people who may not make them (16 plan, A2). AUTH_MODE=log only records, =off disables it.
 try:
@@ -1897,11 +1910,11 @@ def _format_duration_text_from_hours(hours: float) -> str:
     minutes_int = (total_seconds % 3600) // 60
     return f"{hours_int} hour(s) {minutes_int} minute(s)"
 
-def _classify_hours(hours_val: float, employee_id=None) -> str:
+def _classify_hours(hours_val: float, employee_id=None, shift=None) -> str:
     if employee_id:
         try:
             from attendance_shift_status import classify_hours_for_employee
-            return classify_hours_for_employee(employee_id, hours_val)
+            return classify_hours_for_employee(employee_id, hours_val, shift)
         except Exception:
             pass
     if hours_val >= FULL_DAY_HOURS:
@@ -1989,10 +2002,11 @@ def _maybe_mark_thresholds(emp_key: str, record_id: str, total_seconds_today: in
     except Exception as err:
         print(f"[WARN] Failed to persist live threshold for {emp_key}: {err}")
 
-def _live_session_progress_hours(emp_id: str, target_date: str) -> float:
+def _live_session_progress_hours(emp_id: str, target_date: str, day_records=None) -> float:
     """Return elapsed hours for an active session on target_date (if any).
     
     Checks both in-memory active_sessions AND the login activity table (V2 system).
+    day_records: that day's login activity rows when the caller already loaded them (saves one read per day).
     """
     if not emp_id or not target_date:
         return 0.0
@@ -2016,9 +2030,9 @@ def _live_session_progress_hours(emp_id: str, target_date: str) -> float:
         filter_q = f"?$filter={LA_FIELD_EMPLOYEE_ID} eq '{safe_emp}' and {LA_FIELD_DATE} eq '{safe_dt}'"
         url = f"{RESOURCE}/api/data/v9.2/{LOGIN_ACTIVITY_ENTITY}{filter_q}&$top=1"
         
-        resp = get_dataverse_session().get(url, headers=headers, timeout=10)
-        if resp.status_code == 200:
-            records = resp.json().get("value", [])
+        resp = get_dataverse_session().get(url, headers=headers, timeout=10) if day_records is None else None
+        if resp is None or resp.status_code == 200:
+            records = day_records if resp is None else resp.json().get("value", [])
             if records:
                 la_record = records[0]
                 checkin_ts = la_record.get(LA_FIELD_CHECKIN_TS)
@@ -4276,6 +4290,9 @@ def generate_face_auth_token(user_data: dict, face_verified: bool = False) -> st
         "iat": datetime.now(timezone.utc),
         "exp": datetime.now(timezone.utc) + timedelta(hours=12)
     }
+    if user_data.get("is_demo"):
+        payload["is_demo"] = True
+        payload["demo_session_id"] = user_data.get("demo_session_id") or str(uuid.uuid4())
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
@@ -4594,6 +4611,29 @@ def login():
         # RULE 2: NORMAL LOGIN
         # ======================================================
         if hashed_input == stored_hash:
+
+            # ======================================================
+            # PUBLIC DEMO ACCOUNT: skip real DB employee lookup,
+            # FaceAuth redirect, and auth-session writes.
+            # ======================================================
+            try:
+                import demo_mode as _dm_login
+                if _dm_login.is_demo_email(username):
+                    demo_user = _dm_login.build_demo_user_payload(record.get("crc6f_username") or username)
+                    demo_user["demo_session_id"] = str(uuid.uuid4())
+                    demo_token = generate_face_auth_token(demo_user, face_verified=True)
+                    public_demo_user = {k: v for k, v in demo_user.items() if k != "demo_session_id"}
+                    return jsonify({
+                        "status": "success",
+                        "message": f"Welcome, {demo_user['name']}",
+                        "user": public_demo_user,
+                        "token": demo_token,
+                        "face_verified": True,
+                        "face_verification_required": False,
+                        "is_demo": True,
+                    }), 200
+            except Exception as _demo_login_err:
+                print(f"[DEMO] Login branch error: {_demo_login_err}")
 
             # Reset attempts - use ISO format for Dataverse DateTime fields
             now_iso = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
@@ -5042,6 +5082,7 @@ def get_faceauth_settings():
         fullname_field = field_map.get("fullname")
         firstname_field = field_map.get("firstname")
         lastname_field = field_map.get("lastname")
+        active_field = field_map.get("active")
         
         select_cols = [id_field]
         if email_field:
@@ -5052,6 +5093,8 @@ def get_faceauth_settings():
             select_cols.append(firstname_field)
         if lastname_field:
             select_cols.append(lastname_field)
+        if active_field:
+            select_cols.append(active_field)
         select_cols.append("crc6f_faceauthrequired")
         
         # Also get the primary key field for updates
@@ -5073,12 +5116,21 @@ def get_faceauth_settings():
                 face_auth_required = True
             else:
                 face_auth_required = False
+            active_raw = emp.get(active_field) if active_field else None
+            if active_raw is None or active_raw == "":
+                is_active = True
+            elif isinstance(active_raw, bool):
+                is_active = active_raw
+            else:
+                is_active = str(active_raw).strip().lower() in ("true", "1", "yes", "active")
             
             employees.append({
                 "employee_id": emp.get(id_field),
                 "name": name,
                 "email": emp.get(email_field) if email_field else None,
                 "face_auth_required": face_auth_required,
+                "active": is_active,
+                "status": "Active" if is_active else "Inactive",
                 "record_id": emp.get(primary_field)
             })
         
@@ -7068,6 +7120,7 @@ def get_monthly_attendance(employee_id, year, month):
         
         # First, fetch all login activity records for the month in one query
         login_activity_by_date = {}
+        login_activity_loaded = False
         try:
             login_filter = f"?$filter={LA_FIELD_EMPLOYEE_ID} eq '{normalized_emp_id}' and {LA_FIELD_DATE} ge '{start_date}' and {LA_FIELD_DATE} le '{end_date}'&$orderby={LA_FIELD_DATE},{LA_FIELD_CHECKIN_TIME}"
             login_url = f"{RESOURCE}/api/data/v9.2/{LOGIN_ACTIVITY_ENTITY}{login_filter}"
@@ -7081,6 +7134,7 @@ def get_monthly_attendance(employee_id, year, month):
                         if date not in login_activity_by_date:
                             login_activity_by_date[date] = []
                         login_activity_by_date[date].append(record)
+                login_activity_loaded = True
                 print(f"[DEBUG] Fetched {len(login_records)} login activity records for the month")
         except Exception as e:
             print(f"[WARN] Failed to fetch login activity: {e}")
@@ -7144,7 +7198,9 @@ def get_monthly_attendance(employee_id, year, month):
             # Overlay live timer if employee is still checked in for that date
             live_hours = 0.0
             if date_str and (not is_manual_override):
-                live_hours = max(0.0, _live_session_progress_hours(normalized_emp_id, date_str))
+                # the month's rows are already here; ask again per day only if that read failed
+                day_rows = login_activity_by_date.get(date_str, []) if login_activity_loaded else None
+                live_hours = max(0.0, _live_session_progress_hours(normalized_emp_id, date_str, day_rows))
             # IMPORTANT: live_hours already represents the total worked hours for the day
             # (base + elapsed) in the V2 login-activity path, so adding duration_hours
             # again causes inflated totals. Use the larger value instead of summing.
@@ -7162,7 +7218,7 @@ def get_monthly_attendance(employee_id, year, month):
                 status = persisted_status
             else:
                 effective_seconds = max(0, int(round(effective_hours * 3600)))
-                status = _classify_hours(effective_hours, normalized_emp_id)
+                status = _classify_hours(effective_hours, normalized_emp_id, shift_info)
             
             if date_str in holidays_set and not actual_checkin and not manual_status_override:
                 status = "INL"

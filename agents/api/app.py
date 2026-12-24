@@ -48,6 +48,9 @@ def create_app(rt) -> Flask:
                 claims = jwt.decode(token, s.jwt_secret, algorithms=[s.jwt_algorithm])
             except Exception:
                 return None
+            # The public demo login (backend/demo_mode.py) carries an L3 token but must never reach real data.
+            if claims.get("is_demo") or str(claims.get("employee_id") or "").strip().upper() == "DEMO001":
+                return None
             emp = str(claims.get("employee_id") or "").strip().upper()
             if not emp:
                 return None

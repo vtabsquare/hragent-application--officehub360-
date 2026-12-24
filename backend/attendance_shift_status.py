@@ -79,12 +79,13 @@ def _present_seconds_from_shift(expected_seconds, tolerance_minutes, half_day_se
     return max(half_day_seconds + 1, full_s)
 
 
-def get_shift_thresholds_for_employee(employee_id):
+def get_shift_thresholds_for_employee(employee_id, shift=None):
     """
     Thresholds derived from employee_shift_settings (or defaults).
     Example: 09:00-18:00, 15m tolerance => HL>=4.5h, P>=8h45m.
+    shift: the resolved shift when the caller already has it (saves reading the settings again).
     """
-    shift = _resolve_employee_shift(employee_id) or {}
+    shift = shift or _resolve_employee_shift(employee_id) or {}
     shift_start = shift.get("shift_start") or "09:00"
     shift_end = shift.get("shift_end") or "18:00"
     expected_seconds = _shift_expected_seconds(shift_start, shift_end)
@@ -132,9 +133,9 @@ def get_shift_thresholds_for_employee(employee_id):
     }
 
 
-def classify_seconds_for_employee(employee_id, total_seconds):
+def classify_seconds_for_employee(employee_id, total_seconds, shift=None):
     """Map worked seconds to P / HL / A using per-employee shift thresholds."""
-    thresholds = get_shift_thresholds_for_employee(employee_id)
+    thresholds = get_shift_thresholds_for_employee(employee_id, shift)
     worked = max(0, int(total_seconds or 0))
     if worked >= thresholds["full_day_seconds"]:
         return "P"
@@ -143,9 +144,9 @@ def classify_seconds_for_employee(employee_id, total_seconds):
     return "A"
 
 
-def classify_hours_for_employee(employee_id, hours_val):
+def classify_hours_for_employee(employee_id, hours_val, shift=None):
     seconds = max(0, int(round(float(hours_val or 0) * 3600)))
-    return classify_seconds_for_employee(employee_id, seconds)
+    return classify_seconds_for_employee(employee_id, seconds, shift)
 
 
 def build_threshold_payload_for_employee(employee_id, total_seconds):

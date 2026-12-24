@@ -22,6 +22,14 @@ let assetEmployeeDirectoryCache = {
   fetchedAt: 0,
 };
 let canManageAssets = false;
+let currentAssetStatusFilter = 'active';
+const ASSET_STATUS_FILTERS = ['active', 'inactive', 'all'];
+
+const normalizeEmpId = (val = '') => {
+  const s = String(val || '').trim().toUpperCase();
+  const m = s.match(/^(?:EMP)?-?(\d+)$/);
+  return m ? `EMP${String(parseInt(m[1], 10)).padStart(3, '0')}` : s;
+};
 
 const shapeEmployeeRecord = (entry = {}) => {
   const id = String(entry.employee_id || entry.id || "").trim();
@@ -118,15 +126,46 @@ export const renderAssetsPage = async () => {
     canManageAssets = Boolean(isAdmin);
     const me = String(state.user?.id || '').trim().toUpperCase();
 
-    // Fetch latest assets from Dataverse
-    await fetchAssets();
+    // Fetch latest assets & employee directory (to filter by assigned employee Active/Inactive status)
+    const [, employeeDir] = await Promise.all([
+      fetchAssets(),
+      loadEmployeeDirectoryForAssets(),
+    ]);
+
+    const empActiveById = new Map();
+    const empActiveByName = new Map();
+    (employeeDir || []).forEach((emp) => {
+      if (emp.id) empActiveById.set(normalizeEmpId(emp.id), emp.isActive);
+      if (emp.name) empActiveByName.set(emp.name.trim().toLowerCase(), emp.isActive);
+    });
+
+    const isAssetEmployeeActive = (asset) => {
+      const nid = normalizeEmpId(asset.employeeId);
+      if (nid && empActiveById.has(nid)) return empActiveById.get(nid);
+      const nm = String(asset.assignedTo || '').trim().toLowerCase();
+      if (nm && empActiveByName.has(nm)) return empActiveByName.get(nm);
+      return null; // unassigned / not found
+    };
+
+    const statusCounts = {
+      active: state.assets.filter((a) => isAssetEmployeeActive(a) === true).length,
+      inactive: state.assets.filter((a) => isAssetEmployeeActive(a) === false).length,
+      all: state.assets.length,
+    };
+
+    const visibleAssets = currentAssetStatusFilter === 'all'
+      ? state.assets
+      : state.assets.filter((a) => {
+          const act = isAssetEmployeeActive(a);
+          return currentAssetStatusFilter === 'active' ? act === true : act === false;
+        });
 
     const controls = canManageAssets
       ? `<button id="add-asset-btn" class="btn btn-primary"><i class="fa-solid fa-plus"></i> ADD NEW ASSET</button>`
       : "";
     const statusClass = (status) => status.toLowerCase().replace(" ", "");
 
-    const tableRows = state.assets
+    const tableRows = visibleAssets
       .map(
         (asset) => `
         <tr>
@@ -158,6 +197,12 @@ export const renderAssetsPage = async () => {
 
     const content = `
         <div class="card">
+            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px;">
+                <span style="font-size:13px; color:var(--text-secondary);">Showing <strong>${visibleAssets.length}</strong> asset${visibleAssets.length === 1 ? '' : 's'}</span>
+                <div class="emp-status-segment" role="tablist" aria-label="Assigned employee status">
+                    ${ASSET_STATUS_FILTERS.map((k) => `<button type="button" role="tab" aria-selected="${k === currentAssetStatusFilter}" class="emp-status-btn ${k === currentAssetStatusFilter ? 'active' : ''}" data-asset-status="${k}">${k[0].toUpperCase()}${k.slice(1)} <span class="count">${statusCounts[k]}</span></button>`).join('')}
+                </div>
+            </div>
             <div class="table-container">
                 <table class="table">
                     <thead>
@@ -177,7 +222,7 @@ export const renderAssetsPage = async () => {
                     </thead>
                     <tbody>
                         ${tableRows ||
-      `<tr><td colspan="11">No assets found. Click ADD NEW ASSET to add one.</td></tr>`
+      `<tr><td colspan="11">No ${currentAssetStatusFilter === 'all' ? '' : currentAssetStatusFilter + ' '}assets found.</td></tr>`
       }
                     </tbody>
                 </table>
@@ -192,6 +237,16 @@ export const renderAssetsPage = async () => {
     );
 
     // -------------------- EVENT LISTENERS --------------------
+    document.querySelectorAll('[data-asset-status]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.getAttribute('data-asset-status');
+        if (ASSET_STATUS_FILTERS.includes(next) && next !== currentAssetStatusFilter) {
+          currentAssetStatusFilter = next;
+          renderAssetsPage();
+        }
+      });
+    });
+
     document
       .getElementById("add-asset-btn")
       ?.addEventListener("click", () => showAssetModal());

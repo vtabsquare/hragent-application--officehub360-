@@ -143,10 +143,10 @@ def decide_as(employee) -> str:
     subject = emp_id(employee)
     if not subject:
         raise NotAllowed("I can't tell whose request this is, so it can't be decided.", 409)
-    if who["employee_id"] == subject:
-        raise NotAllowed("You can't decide your own request. Please ask your manager or an admin.")
     if who["is_admin"]:
         return who["employee_id"]
+    if who["employee_id"] == subject:
+        raise NotAllowed("You can't decide your own request. Please ask your manager or an admin.")
     if who["is_manager"] and manages(who["employee_id"], subject):
         return who["employee_id"]
     raise NotAllowed("You can only decide requests from your own team.")

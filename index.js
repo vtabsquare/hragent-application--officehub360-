@@ -175,10 +175,7 @@ const applyAppTheme = (theme) => {
     }
   }
 
-  const logoImg = document.getElementById('sidebar-logo-img');
-  if (logoImg) {
-    logoImg.src = theme === 'dark' ? '/vtab-logo.jpeg' : '/vtab-logo-blue.jpeg.jpeg';
-  }
+  // OfficeAgent360 inline SVG brand mark adapts automatically via CSS variables (no JPEG swap needed)
 };
 
 const getTimeBasedTheme = () => {
@@ -1542,11 +1539,18 @@ const init = async () => {
 
   document.getElementById('sidebar').addEventListener('click', handleNavClick);
 
-  // Notification bell click handler
+  // Notification bell click handler (Agent Alerts & Notifications preview dropdown)
   const notificationBell = document.getElementById('notification-bell');
   if (notificationBell) {
     notificationBell.addEventListener('click', handleNotificationBellClick);
   }
+  document.addEventListener('click', (e) => {
+    const bell = document.getElementById('notification-bell');
+    const dd = document.getElementById('notification-dropdown');
+    if (dd && bell && dd.style.display === 'block' && !bell.contains(e.target)) {
+      dd.style.display = 'none';
+    }
+  });
 
   // Initialize notification badge
   updateNotificationBadge().catch(err => {

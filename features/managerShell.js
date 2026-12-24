@@ -29,7 +29,8 @@ const heading = (text) => {
     return li;
 };
 
-// Inbox is used often, so it becomes a header icon that mirrors the bell's count.
+// Inbox is used often, so it becomes a header icon with its own approval badge (#inbox-approval-badge).
+// The bell icon (#notification-bell) independently shows Agent Alerts & Notifications.
 function moveInboxToHeader(list) {
     const item = list.querySelector('.nav-link[data-page="inbox"]')?.closest('li');
     const bell = document.getElementById('notification-bell');
@@ -39,17 +40,10 @@ function moveInboxToHeader(list) {
     const inbox = document.createElement('a');
     inbox.href = '#/inbox';
     inbox.className = 'notification-bell tn-inbox';
-    inbox.title = 'Inbox';
+    inbox.title = 'Inbox (Approvals & Requests)';
     inbox.setAttribute('aria-label', 'Inbox');
-    inbox.innerHTML = '<i class="fa-solid fa-inbox"></i><span class="notification-badge" style="display:none"></span>';
+    inbox.innerHTML = '<i class="fa-solid fa-inbox"></i><span id="inbox-approval-badge" class="notification-badge" style="display:none"></span>';
     bell.before(inbox);
-
-    const source = document.getElementById('notification-badge');
-    const count = inbox.querySelector('.notification-badge');
-    if (!source) return;
-    const sync = () => { count.textContent = source.textContent; count.style.display = source.style.display; };
-    sync();
-    new MutationObserver(sync).observe(source, { attributes: true, childList: true, characterData: true, subtree: true });
 }
 
 function arrangeMenu(list) {

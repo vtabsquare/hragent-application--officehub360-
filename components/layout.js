@@ -14,18 +14,34 @@ export const getSidebarHTML = () => {
     const canViewAttendanceModule = canViewApplication('attendance_tracker') || canViewApplication('attendance_my') || canViewTeamAttendance || canViewApplication('attendance_holidays');
     const canViewLeaveModule = canViewApplication('leave_tracker') || canViewApplication('leave_my') || canViewTeamLeaves || canViewApplication('compoff') || canViewApplication('permission');
     
-    const currentTheme = (() => {
-        try { return document.body.getAttribute('data-theme') || 'light'; } catch { return 'light'; }
-    })();
-    const logoSrc = currentTheme === 'dark' ? '/vtab-logo.jpeg' : '/vtab-logo-blue.jpeg.jpeg';
-
     return `
     <div class="sidebar-header">
-        <a href="#/" class="sidebar-brand nav-link" data-page="home">
-            <div class="sidebar-logo">
-                <img id="sidebar-logo-img" src="${logoSrc}" alt="VTAB SQUARE" width="48" height="48" />
+        <a href="#/" class="sidebar-brand nav-link" data-page="home" aria-label="OfficeAgent360 Home">
+            <div class="sidebar-logo oa-brand-badge" aria-hidden="true">
+                <svg class="oa-brand-svg" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <defs>
+                        <linearGradient id="oa-sidebar-bg" x1="6" y1="2" x2="42" y2="46" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#3272FA" />
+                            <stop offset="100%" stop-color="#1547D4" />
+                        </linearGradient>
+                        <linearGradient id="oa-sidebar-sheen" x1="24" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24" />
+                            <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+                        </linearGradient>
+                        <linearGradient id="oa-sidebar-dot" x1="31" y1="9" x2="38" y2="16" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#FBBF24" />
+                            <stop offset="100%" stop-color="#F59E0B" />
+                        </linearGradient>
+                    </defs>
+                    <rect width="48" height="48" rx="13.5" fill="url(#oa-sidebar-bg)" />
+                    <rect x="0.75" y="0.75" width="46.5" height="46.5" rx="12.75" stroke="url(#oa-sidebar-sheen)" stroke-width="1.5" />
+                    <path d="M26.8 11.4A12.9 12.9 0 1 0 36.6 21.2" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" />
+                    <circle cx="33.8" cy="14.2" r="3.5" fill="url(#oa-sidebar-dot)" />
+                    <rect x="17.6" y="19.6" width="4.6" height="8.8" rx="2.3" fill="#FFFFFF" />
+                    <rect x="25.8" y="19.6" width="4.6" height="8.8" rx="2.3" fill="#FFFFFF" />
+                </svg>
             </div>
-            <span class="sidebar-title">VTAB SQUARE</span>
+            <span class="sidebar-title oa-wordmark"><span class="oa-wm-dark">Office</span><span class="oa-wm-accent">Agent</span><span class="oa-wm-dark">360</span></span>
         </a>
     </div>
     <ul class="sidebar-nav">
@@ -127,8 +143,9 @@ const getGreeting = () => {
 };
 
 export const getHeaderHTML = (user, timer) => `
-    <div class="header-greeting header-visible" style="font-size:1.1rem; font-weight:600; color:var(--text-primary); margin-right:auto; display:flex; align-items:center;">
-        ${getGreeting()}, ${user.name ? user.name.split(' ')[0] : 'User'}!
+    <div class="header-greeting header-visible" style="font-size:1.1rem; font-weight:600; color:var(--text-primary); margin-right:auto; display:flex; align-items:center; gap:10px;">
+        <span>${getGreeting()}, ${user.name ? user.name.split(' ')[0] : 'User'}!</span>
+        ${user.is_demo ? `<span class="oa-demo-pill" style="font-size:11px; font-weight:600; letter-spacing:0.02em; color:#4f46e5; background:rgba(79,70,229,0.10); border:1px solid rgba(79,70,229,0.25); border-radius:999px; padding:3px 10px; white-space:nowrap;">Demo Mode &middot; Mock Data</span>` : ''}
     </div>
     <div id="permission-banner-slot"></div>
 
@@ -143,15 +160,10 @@ export const getHeaderHTML = (user, timer) => `
         ${isSuperAdminUser() ? '' : `<button id="timer-btn" class="timer-btn ${timer.isRunning ? 'check-out' : 'check-in'}">
             <span id="timer-display">00:00:00</span> ${timer.isRunning ? 'CHECK OUT' : 'CHECK IN'}
         </button>`}
-        <div class="notification-bell" id="notification-bell" style="cursor: pointer; position: relative;">
+        <div class="notification-bell" id="notification-bell" title="Agent Alerts & Notifications" aria-label="Agent Alerts & Notifications" style="cursor: pointer; position: relative;">
             <i class="fa-solid fa-bell"></i>
             <span class="notification-badge" id="notification-badge" style="display: none;">0</span>
-            <div class="notification-dropdown" id="notification-dropdown" style="display:none; position:absolute; top:100%; right:-10px; background:var(--surface-color); border:1px solid var(--border-color); border-radius:8px; padding:12px; min-width:200px; box-shadow:0 8px 20px rgba(15,23,42,0.15); z-index:1001; cursor:default;">
-                <div style="font-weight:600; margin-bottom:8px; border-bottom:1px solid var(--border-color); padding-bottom:6px; font-size:14px; color:var(--text-primary);">Inbox Pending</div>
-                <div style="display:flex; justify-content:space-between; margin-bottom:6px; font-size:13px; color:var(--text-secondary);"><span>Leaves:</span> <strong id="notif-leaves" style="color:var(--text-primary);">0</strong></div>
-                <div style="display:flex; justify-content:space-between; margin-bottom:6px; font-size:13px; color:var(--text-secondary);"><span>Timesheets:</span> <strong id="notif-timesheets" style="color:var(--text-primary);">0</strong></div>
-                <div style="display:flex; justify-content:space-between; font-size:13px; color:var(--text-secondary);"><span>Attendance:</span> <strong id="notif-attendance" style="color:var(--text-primary);">0</strong></div>
-            </div>
+            <div class="notification-dropdown" id="notification-dropdown" style="display:none; position:absolute; top:calc(100% + 8px); right:-6px; background:var(--surface-color); border:1px solid var(--border-color); border-radius:14px; padding:0; min-width:320px; box-shadow:0 16px 36px rgba(15,23,42,0.18); z-index:1001; cursor:default;"></div>
         </div>
         <div class="user-profile" id="user-profile" style="position:relative; cursor:pointer;">
             <div class="user-avatar ${user.avatarUrl ? 'has-photo' : ''}" ${user.avatarUrl ? `style="background-image:url('${user.avatarUrl}')"` : ''}>${user.initials}</div>

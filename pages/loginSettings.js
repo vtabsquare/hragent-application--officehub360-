@@ -11,16 +11,28 @@ import { canUseFunction, canViewApplication } from '../utils/roleSettings.js';
 import { renderSettingsLayout } from '../components/settingsLayout.js';
 
 let currentLoginSettingsView = 'accounts';
+let currentLoginStatusFilter = 'active';
 let cachedLoginAccounts = [];
 let cachedAuthSessionEvents = [];
 
+const LOGIN_STATUS_FILTERS = ['active', 'inactive', 'all'];
+const isAccountActive = (acc) => String(acc?.userStatus || '').trim().toLowerCase() === 'active';
+
 const DEFAULT_ROLES = [
-    { key: 'L1', name: 'User' },
-    { key: 'L2', name: 'Manager' },
-    { key: 'L4', name: 'Team Lead' },
-    { key: 'L3', name: 'Admin' },
-    { key: 'L5', name: 'Admin (full access)' }
+    { key: 'L1', name: 'L4' },
+    { key: 'L2', name: 'L2' },
+    { key: 'L4', name: 'L3' },
+    { key: 'L3', name: 'L1' },
+    { key: 'L5', name: 'L0' }
 ];
+// UI-only display labels (backend keys L1–L5 stay completely unchanged)
+const UI_ACCESS_LEVEL_LABELS = {
+    L1: 'L4', // User
+    L4: 'L3', // Team Lead
+    L2: 'L2', // Manager
+    L3: 'L1', // Admin
+    L5: 'L0', // Super Admin / Admin (full access)
+};
 let availableRoles = [...DEFAULT_ROLES];
 
 const formatLastLogin = (value) => {
@@ -45,6 +57,7 @@ const formatLastLogin = (value) => {
 
 const formatAccessLevelLabel = (level) => {
     const normalized = String(level || '').trim().toUpperCase();
+    if (UI_ACCESS_LEVEL_LABELS[normalized]) return UI_ACCESS_LEVEL_LABELS[normalized];
     const role = availableRoles.find(r => r.key.toUpperCase() === normalized);
     return role ? role.name : (level || '');
 };
@@ -159,7 +172,16 @@ const buildAuthSessionsHTML = (events = [], accounts = []) => {
 };
 
 const buildTableHTML = (accounts = []) => {
-    const rows = accounts.map((acc) => `
+    const statusCounts = {
+        active: accounts.filter(isAccountActive).length,
+        inactive: accounts.filter((a) => !isAccountActive(a)).length,
+        all: accounts.length,
+    };
+    const filteredAccounts = currentLoginStatusFilter === 'all'
+        ? accounts
+        : accounts.filter((a) => currentLoginStatusFilter === 'active' ? isAccountActive(a) : !isAccountActive(a));
+
+    const rows = filteredAccounts.map((acc) => `
         <tr>
             <td>${acc.username || ''}</td>
             <td>${acc.employeeName || ''}</td>
@@ -189,8 +211,15 @@ const buildTableHTML = (accounts = []) => {
 
     return `
         <div class="card">
-            <h3><i class="fa-solid fa-user-shield"></i> Login Accounts</h3>
-            <p class="allocation-description">Manage login access level, status, and attempts for users.</p>
+            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px;">
+                <div>
+                    <h3 style="margin:0;"><i class="fa-solid fa-user-shield"></i> Login Accounts</h3>
+                    <p class="allocation-description" style="margin:4px 0 0;">Manage login access level, status, and attempts for users.</p>
+                </div>
+                <div class="emp-status-segment" role="tablist" aria-label="Login account status">
+                    ${LOGIN_STATUS_FILTERS.map((k) => `<button type="button" role="tab" aria-selected="${k === currentLoginStatusFilter}" class="emp-status-btn ${k === currentLoginStatusFilter ? 'active' : ''}" data-login-status="${k}">${k[0].toUpperCase()}${k.slice(1)} <span class="count">${statusCounts[k]}</span></button>`).join('')}
+                </div>
+            </div>
             <div class="table-container login-settings-table">
                 <table class="table">
                     <thead>
@@ -205,7 +234,7 @@ const buildTableHTML = (accounts = []) => {
                         </tr>
                     </thead>
                     <tbody>
-                        ${rows || '<tr><td colspan="7" class="placeholder-text">No login accounts found.</td></tr>'}
+                        ${rows || `<tr><td colspan="7" class="placeholder-text">No ${currentLoginStatusFilter === 'all' ? '' : currentLoginStatusFilter + ' '}login accounts found.</td></tr>`}
                     </tbody>
                 </table>
             </div>
@@ -221,27 +250,145 @@ const getLoginSettingsContentHTML = (view, accounts = [], authEvents = []) => {
 };
 
 const buildLoginSettingsLayout = (accounts = [], authEvents = []) => {
-    const sidebarOption = (view, label, icon) => {
+    const toggleOption = (view, label, icon) => {
         const isActive = currentLoginSettingsView === view;
         const count = view === 'sessions' ? authEvents.length : accounts.length;
         return `
-            <div class="inbox-category login-settings-view ${isActive ? 'active' : ''}" data-view="${view}">
-                <i class="fa-solid ${icon}" style="margin-right:8px;"></i>
+            <button
+                type="button"
+                role="tab"
+                aria-selected="${isActive}"
+                class="ls-toggle-btn login-settings-view ${isActive ? 'active' : ''}"
+                data-view="${view}"
+            >
+                <i class="fa-solid ${icon}"></i>
                 <span>${label}</span>
-                <span style="margin-left:auto; font-size:12px; color:#cbd5f5;">${count}</span>
-            </div>
+                <span class="ls-toggle-count" data-count-for="${view}">${count}</span>
+            </button>
         `;
     };
 
     return `
-        <div class="inbox-container login-settings-layout">
-            <div class="inbox-sidebar login-settings-sidebar">
-                ${sidebarOption('accounts', 'Login Accounts', 'fa-user-shield')}
-                ${sidebarOption('sessions', 'Auth Sessions', 'fa-right-to-bracket')}
+        <style>
+            .ls-modern-shell {
+                display: flex;
+                flex-direction: column;
+                gap: 18px;
+                width: 100%;
+            }
+            .ls-topbar {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                flex-wrap: wrap;
+                gap: 12px;
+            }
+            .ls-segmented-toggle {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                padding: 5px;
+                border-radius: 14px;
+                background: var(--surface-hover, #f1f5f9);
+                border: 1px solid var(--border-color, #e2e8f0);
+                box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+            }
+            .ls-toggle-btn {
+                display: inline-flex;
+                align-items: center;
+                gap: 9px;
+                padding: 10px 18px;
+                border: none;
+                border-radius: 10px;
+                background: transparent;
+                color: var(--text-secondary, #64748b);
+                font-family: inherit;
+                font-size: 13.5px;
+                font-weight: 600;
+                letter-spacing: -0.01em;
+                cursor: pointer;
+                transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+                white-space: nowrap;
+            }
+            .ls-toggle-btn i {
+                font-size: 13px;
+                opacity: 0.78;
+                transition: color 0.2s ease, opacity 0.2s ease;
+            }
+            .ls-toggle-btn:hover:not(.active) {
+                color: var(--text-primary, #0f172a);
+                background: rgba(255, 255, 255, 0.55);
+            }
+            .ls-toggle-btn.active {
+                background: var(--surface-color, #ffffff);
+                color: #4f46e5;
+                box-shadow:
+                    0 4px 14px rgba(79, 70, 229, 0.14),
+                    0 1px 3px rgba(15, 23, 42, 0.08);
+            }
+            .ls-toggle-btn.active i {
+                color: #4f46e5;
+                opacity: 1;
+            }
+            .ls-toggle-count {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                min-width: 24px;
+                height: 20px;
+                padding: 0 7px;
+                border-radius: 999px;
+                font-size: 11.5px;
+                font-weight: 700;
+                background: rgba(100, 116, 139, 0.12);
+                color: var(--text-secondary, #64748b);
+                transition: all 0.2s ease;
+            }
+            .ls-toggle-btn.active .ls-toggle-count {
+                background: rgba(79, 70, 229, 0.12);
+                color: #4f46e5;
+            }
+            .ls-content-full {
+                width: 100%;
+                min-width: 0;
+            }
+            .ls-content-full .card {
+                margin-top: 0 !important;
+            }
+            body.dark-theme .ls-segmented-toggle,
+            body[data-theme="dark"] .ls-segmented-toggle {
+                background: rgba(30, 41, 59, 0.8);
+                border-color: rgba(148, 163, 184, 0.18);
+            }
+            body.dark-theme .ls-toggle-btn:hover:not(.active),
+            body[data-theme="dark"] .ls-toggle-btn:hover:not(.active) {
+                background: rgba(255, 255, 255, 0.06);
+                color: #f8fafc;
+            }
+            body.dark-theme .ls-toggle-btn.active,
+            body[data-theme="dark"] .ls-toggle-btn.active {
+                background: rgba(99, 102, 241, 0.22);
+                color: #c7d2fe;
+                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+            }
+            body.dark-theme .ls-toggle-btn.active i,
+            body[data-theme="dark"] .ls-toggle-btn.active i {
+                color: #a5b4fc;
+            }
+            body.dark-theme .ls-toggle-btn.active .ls-toggle-count,
+            body[data-theme="dark"] .ls-toggle-btn.active .ls-toggle-count {
+                background: rgba(165, 180, 252, 0.22);
+                color: #e0e7ff;
+            }
+        </style>
+        <div class="ls-modern-shell">
+            <div class="ls-topbar">
+                <div class="ls-segmented-toggle" role="tablist" aria-label="Login settings view">
+                    ${toggleOption('accounts', 'Login Accounts', 'fa-user-shield')}
+                    ${toggleOption('sessions', 'Auth Sessions', 'fa-right-to-bracket')}
+                </div>
             </div>
-            <div class="inbox-content login-settings-content">
-                <div class="login-settings-content-body"></div>
-            </div>
+            <div class="ls-content-full login-settings-content-body"></div>
         </div>
     `;
 };
@@ -249,6 +396,10 @@ const buildLoginSettingsLayout = (accounts = [], authEvents = []) => {
 const refreshLoginSettingsContent = () => {
     const container = document.querySelector('.login-settings-content-body');
     if (!container) return;
+    const accCount = document.querySelector('[data-count-for="accounts"]');
+    if (accCount) accCount.textContent = String(cachedLoginAccounts.length);
+    const sessCount = document.querySelector('[data-count-for="sessions"]');
+    if (sessCount) sessCount.textContent = String(cachedAuthSessionEvents.length);
     container.innerHTML = getLoginSettingsContentHTML(
         currentLoginSettingsView,
         cachedLoginAccounts,
@@ -257,6 +408,15 @@ const refreshLoginSettingsContent = () => {
 
     if (currentLoginSettingsView === 'accounts') {
         attachRowHandlers(cachedLoginAccounts);
+        container.querySelectorAll('[data-login-status]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const next = btn.getAttribute('data-login-status');
+                if (LOGIN_STATUS_FILTERS.includes(next) && next !== currentLoginStatusFilter) {
+                    currentLoginStatusFilter = next;
+                    refreshLoginSettingsContent();
+                }
+            });
+        });
     }
 
     const addBtn = document.getElementById('add-login-account-btn');
@@ -332,7 +492,11 @@ const attachLoginSettingsViewHandlers = () => {
             currentLoginSettingsView = targetView;
             document
                 .querySelectorAll('.login-settings-view')
-                .forEach((el) => el.classList.toggle('active', el.getAttribute('data-view') === currentLoginSettingsView));
+                .forEach((el) => {
+                    const isAct = el.getAttribute('data-view') === currentLoginSettingsView;
+                    el.classList.toggle('active', isAct);
+                    el.setAttribute('aria-selected', isAct ? 'true' : 'false');
+                });
             refreshLoginSettingsContent();
         });
     });
@@ -361,7 +525,7 @@ const openAddLoginModal = () => {
                     <div class="form-field">
                         <label class="form-label" for="login-access-level">Access Level</label>
                         <select id="login-access-level" class="input-control">
-                            ${availableRoles.map(r => `<option value="${r.key}" ${r.key === 'L1' ? 'selected' : ''}>${r.name}</option>`).join('')}
+                            ${availableRoles.map(r => `<option value="${r.key}" ${r.key === 'L1' ? 'selected' : ''}>${formatAccessLevelLabel(r.key)}</option>`).join('')}
                         </select>
                     </div>
                     <div class="form-field">
@@ -419,7 +583,7 @@ const openEditLoginModal = (account) => {
                     <div class="form-field">
                         <label class="form-label" for="login-edit-access-level">Access Level</label>
                         <select id="login-edit-access-level" class="input-control">
-                            ${availableRoles.map(r => `<option value="${r.key}" ${String(account.accessLevel).toUpperCase() === r.key.toUpperCase() ? 'selected' : ''}>${r.name}</option>`).join('')}
+                            ${availableRoles.map(r => `<option value="${r.key}" ${String(account.accessLevel).toUpperCase() === r.key.toUpperCase() ? 'selected' : ''}>${formatAccessLevelLabel(r.key)}</option>`).join('')}
                         </select>
                     </div>
                     <div class="form-field">

@@ -151,7 +151,7 @@ body.top-nav #header .notification-bell { width: 42px; display: grid; place-item
 body.top-nav #header .notification-bell:hover { color: var(--p-accent); background: var(--p-tint) !important; }
 body.top-nav #header .notification-badge { top: -5px; right: -5px; border: 2px solid var(--p-surface); }
 body.top-nav #header .notification-dropdown {
-  top: calc(100% + 14px) !important; min-width: 230px !important; padding: 16px !important; text-align: left;
+  top: calc(100% + 14px) !important; min-width: 340px !important; padding: 0 !important; text-align: left;
   background: var(--p-surface) !important; border: 1px solid var(--p-line) !important;
   border-radius: 18px !important; box-shadow: var(--p-pop) !important;
 }

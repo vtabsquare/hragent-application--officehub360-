@@ -31,6 +31,23 @@ if (attendanceRouter) {
 // Legacy module for backward compatibility
 attachAttendanceModuleLegacy(io);
 
+// Public demo isolation: tag demo sockets and keep them out of real-company rooms
+io.on("connection", (socket) => {
+  const auth = socket.handshake?.auth || {};
+  const query = socket.handshake?.query || {};
+  const isDemo =
+    auth.is_demo === true ||
+    auth.is_demo === "true" ||
+    query.is_demo === "true" ||
+    String(auth.employee_id || query.employee_id || "").toUpperCase() === "DEMO001";
+  if (isDemo) {
+    socket.data.isDemo = true;
+    const demoRoom = `demo:${String(auth.demo_session_id || socket.id).slice(0, 64)}`;
+    socket.join(demoRoom);
+    console.log(`[DEMO-SOCKET] Isolated demo client ${socket.id} -> ${demoRoom}`);
+  }
+});
+
 // HTTP bridge used by Python backend (emit_socket_event)
 // Expects body: { event: string, data: any }
 app.post("/emit", (req, res) => {
@@ -39,6 +56,11 @@ app.post("/emit", (req, res) => {
 
     if (!event) {
       return res.status(400).json({ success: false, error: "event_required" });
+    }
+
+    // Never emit real-company events targeting DEMO001 into live rooms
+    if (data && (data.is_demo === true || String(data.employee_id || "").toUpperCase() === "DEMO001")) {
+      return res.json({ success: true, demo_isolated: true });
     }
 
     console.log("[UNIFIED-SOCKET] /emit", { event, data });
